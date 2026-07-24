@@ -1,0 +1,254 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+
+\title{Rethinking Human-in-the-Loop for LLM-Based Information Analysis:\\
+Risk-Adaptive Oversight, Selective Verification, and Continuous Learning}
+
+\author{\IEEEauthorblockN{Geunsik Lim}
+\IEEEauthorblockA{Samsung Electronics\\
+Suwon, Republic of Korea\\
+Email: geunsik.lim@example.com}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Large language models (LLMs) increasingly support information analysis tasks such as document understanding, information extraction, evidence synthesis, classification, summarization, and decision support. However, conventional human-in-the-loop (HITL) designs often reduce human participation to a binary fallback: a model acts autonomously when confidence is high and sends low-confidence cases to a reviewer. This pattern is useful but insufficient for LLM-based information analysis because model confidence is often poorly calibrated, errors may remain fluent and plausible, and the cost of a mistake depends strongly on context. This paper rethinks HITL as a risk-adaptive control architecture rather than a simple exception-handling mechanism. We propose a framework that combines task-risk estimation, evidence-grounded generation, selective verification, role-aware review, correction memory, and continuous policy adaptation. The framework distinguishes five human intervention modes---label, validate, compare, adjudicate, and govern---and selects among them using expected loss rather than confidence alone. We formalize the routing objective, introduce measurable design requirements, and outline an evaluation protocol spanning accuracy, factual consistency, human effort, latency, cost, calibration, and reviewer disagreement. The resulting research agenda aims to make LLM-based information analysis safer, more scalable, and more accountable without assuming that either full automation or universal human review is desirable.
+\end{abstract}
+
+\begin{IEEEkeywords}
+human-in-the-loop, large language models, information analysis, information extraction, selective prediction, human--AI collaboration, trustworthy AI
+\end{IEEEkeywords}
+
+\section{Introduction}
+Large language models have expanded the scope of information analysis beyond conventional extraction and classification. A single model can read heterogeneous documents, normalize entities, infer relationships, generate summaries, compare evidence, and explain decisions. This flexibility enables rapid automation, but it also creates a new reliability problem: an LLM may produce a coherent answer even when source evidence is incomplete, ambiguous, contradictory, or absent.
+
+Human-in-the-loop (HITL) automation is commonly presented as a practical compromise between manual processing and full automation. In a typical implementation, the AI handles routine cases while humans review uncertain or high-stakes outputs. Industry guidance emphasizes that HITL can improve accuracy, handle edge cases, and provide a feedback loop for model improvement, while acknowledging limitations in cost, scalability, and role definition \cite{klippa2025hitl}. This logic is sound, yet its prevailing implementation is frequently inherited from earlier classification and optical character recognition workflows, where confidence scores map relatively directly to discrete errors.
+
+LLM-based information analysis differs in four important ways. First, uncertainty is multidimensional: the model may be certain about a syntactically valid output but wrong about its factual basis. Second, outputs are often compositional, so a single response can contain both reliable and unreliable claims. Third, risk depends on use context; the same error may be harmless in exploratory analysis and severe in legal, financial, medical, or security decisions. Fourth, human feedback is not uniform: labeling, validation, adjudication, and governance require different expertise and interfaces.
+
+Accordingly, this paper argues that HITL should be redesigned as a \emph{risk-adaptive oversight system}. Instead of asking only ``Is the model confident?'', the system should ask: (1) what can go wrong, (2) how costly would the error be, (3) what evidence supports the output, (4) which type of human intervention is appropriate, and (5) how should the correction change future routing and generation behavior?
+
+This paper makes four contributions:
+\begin{itemize}
+    \item It identifies limitations of confidence-triggered HITL for LLM-based information analysis.
+    \item It proposes a risk-adaptive HITL architecture with five intervention modes and an expected-loss routing policy.
+    \item It defines measurable system requirements and an evaluation protocol that jointly considers model quality and human effort.
+    \item It presents a research agenda for scalable, accountable, and continuously improving human--LLM collaboration.
+\end{itemize}
+
+\section{Background and Motivation}
+\subsection{From Manual Review to Human--AI Collaboration}
+Traditional manual information processing offers flexibility and contextual judgment but is expensive, slow, and difficult to scale. Fully automated systems reduce latency and cost but may fail on poor-quality inputs, unfamiliar formats, missing fields, or ambiguous cases. HITL combines automated processing with targeted human intervention. Common deployments place humans either at the beginning of a loop, where they create labels or rules, or at the end, where they verify model outputs \cite{klippa2025hitl}.
+
+This design has been applied to document processing, identity verification, invoice analysis, anonymization, and compliance workflows. The practical lesson is that humans add the most value when model errors are consequential, when data are atypical, or when business rules require interpretation. Yet the same lesson also exposes a scaling problem: sending every difficult item to a reviewer can turn the human queue into the bottleneck.
+
+\subsection{LLMs for Information Analysis}
+Information extraction converts unstructured text into structured representations such as entities, relations, events, and records. Recent work surveys the use of generative LLMs across information extraction tasks and highlights both their flexibility and their unresolved reliability challenges \cite{xu2024survey}. LLMs also support broader information-analysis pipelines that combine retrieval, extraction, synthesis, and natural-language reporting.
+
+Prior comparisons between HITL systems and large language models in information extraction show that the two approaches have complementary strengths rather than a simple replacement relationship \cite{hanafi2022comparative}. More recent studies in systematic-review data extraction similarly find that LLMs can reduce effort but still require human validation for dependable use \cite{schroeder2025aide,khraisha2023systematic}. These findings motivate a design in which the model and human are assigned differentiated responsibilities.
+
+\subsection{Why Confidence-Only Routing Is Not Enough}
+A common HITL rule is
+\begin{equation}
+\text{review}(x)=\mathbb{I}[c(x)<\tau],
+\end{equation}
+where $c(x)$ is a model confidence score and $\tau$ is a threshold. This rule assumes that confidence is calibrated, error cost is uniform, and each case has a single scalar uncertainty. For LLM outputs, these assumptions are often violated.
+
+Consider a report containing ten claims. Nine may be directly supported by evidence while one is fabricated. A response-level confidence score hides this internal variation. Similarly, a minor formatting uncertainty may trigger review even though it has little business impact, while a highly fluent but unsupported claim may bypass review. Therefore, routing must account for evidence, impact, novelty, and disagreement in addition to confidence.
+
+\section{Problem Formulation}
+Let $x$ denote an input information-analysis task, such as extracting obligations from a contract or summarizing evidence across reports. An LLM produces output $y$ together with evidence traces $e$, uncertainty signals $u$, and provenance metadata $p$. The system selects an action $a$ from
+\begin{equation}
+\mathcal{A}=\{\text{auto},\text{label},\text{validate},\text{compare},\text{adjudicate},\text{govern}\}.
+\end{equation}
+
+Each action incurs a human cost $C_h(a)$, a latency cost $C_t(a)$, and a residual error loss $L(y,a\mid x)$. The routing policy should minimize expected total cost:
+\begin{equation}
+ a^*=\arg\min_{a\in\mathcal{A}} \mathbb{E}[L(y,a\mid x)] + \lambda_h C_h(a)+\lambda_t C_t(a),
+\label{eq:routing}
+\end{equation}
+subject to domain constraints such as privacy, regulatory requirements, and minimum review coverage.
+
+The expected loss depends on a risk vector
+\begin{equation}
+ r(x,y)=\left[r_{fact},r_{source},r_{impact},r_{novel},r_{policy},r_{disagree}\right],
+\end{equation}
+where the components represent factual inconsistency, weak source support, downstream impact, distributional novelty, policy sensitivity, and disagreement among models, tools, or reviewers.
+
+This formulation changes HITL from a confidence threshold into a constrained decision problem. It also permits different review actions for different failure modes.
+
+\section{Proposed Risk-Adaptive HITL Framework}
+\subsection{Architecture Overview}
+Fig.~\ref{fig:framework} shows the proposed architecture. The LLM first performs evidence-grounded analysis. A risk estimator then combines model uncertainty, retrieval coverage, claim-level entailment, rule violations, input novelty, and potential impact. A policy router selects either autonomous completion or one of five human intervention modes. Human corrections are stored in a structured correction memory and used to improve prompts, routing rules, retrieval, schemas, and fine-tuning data.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[node distance=8mm and 12mm, every node/.style={font=\small},
+box/.style={draw, rounded corners, align=center, minimum height=9mm, minimum width=25mm},
+arrow/.style={-{Latex[length=2mm]}, thick}]
+\node[box] (input) {Documents, Queries,\\and Task Context};
+\node[box, right=of input] (llm) {Evidence-Grounded\\LLM Analysis};
+\node[box, right=of llm] (risk) {Claim-Level\\Risk Estimator};
+\node[box, right=of risk] (router) {Expected-Loss\\Policy Router};
+\node[box, above right=7mm and 12mm of router] (auto) {Autonomous\\Completion};
+\node[box, below right=7mm and 12mm of router] (human) {Human Intervention\\Label / Validate / Compare\\Adjudicate / Govern};
+\node[box, right=20mm of router] (output) {Auditable Output\\with Provenance};
+\node[box, below=13mm of risk] (memory) {Correction Memory and\\Continuous Policy Adaptation};
+
+\draw[arrow] (input) -- (llm);
+\draw[arrow] (llm) -- (risk);
+\draw[arrow] (risk) -- (router);
+\draw[arrow] (router) -- (auto);
+\draw[arrow] (router) -- (human);
+\draw[arrow] (auto) -- (output);
+\draw[arrow] (human) -- (output);
+\draw[arrow] (human) |- (memory);
+\draw[arrow] (memory) -| (llm);
+\draw[arrow] (memory) -- (risk);
+\end{tikzpicture}
+\caption{Risk-adaptive HITL for LLM-based information analysis. Human participation is selected by expected loss and intervention purpose rather than confidence alone.}
+\label{fig:framework}
+\end{figure*}
+
+\subsection{Five Human Intervention Modes}
+\textbf{Label:} A human creates or repairs training examples, schemas, entity boundaries, or relevance judgments. This mode is most useful early in deployment or under domain drift.
+
+\textbf{Validate:} A reviewer accepts, rejects, or edits a model output. This is appropriate when the output format is well defined and the main objective is quality control.
+
+\textbf{Compare:} A human chooses among multiple model outputs, evidence sets, or interpretations. Pairwise comparison can be cognitively easier than generating an answer from scratch.
+
+\textbf{Adjudicate:} A domain expert resolves conflicts among models, sources, rules, or prior reviewers. This mode is required when disagreement itself indicates substantive ambiguity.
+
+\textbf{Govern:} A responsible owner defines policies, prohibited uses, review coverage, escalation rules, and accountability boundaries. Governance operates at the workflow level rather than on individual samples.
+
+These modes separate operational review from strategic control. They also make it possible to route a case to the least costly intervention that can adequately reduce risk.
+
+\subsection{Claim-Level Selective Verification}
+Rather than reviewing an entire generated report, the system decomposes output $y$ into claims $\{q_i\}_{i=1}^{n}$. For each claim, it estimates support from retrieved evidence, consistency with structured data, and consequence of error. A claim-level review priority can be defined as
+\begin{equation}
+ s_i=\alpha(1-\text{support}_i)+\beta\,\text{impact}_i+\gamma\,\text{novelty}_i+\delta\,\text{disagreement}_i.
+\end{equation}
+Only claims with $s_i$ above a dynamic threshold are highlighted for human inspection. This reduces reviewer load and directs attention to the portions most likely to affect decision quality.
+
+\subsection{Evidence-Grounded Interfaces}
+A reviewer should not receive only the generated answer. The interface should present: (1) the exact claim under review, (2) supporting and contradicting passages, (3) source metadata, (4) model rationale in a non-authoritative form, (5) uncertainty and risk indicators, and (6) allowed corrective actions. Evidence-first review reduces the temptation to accept fluent output without verification.
+
+\subsection{Correction Memory}
+Human feedback should be stored as structured events rather than free-form comments alone. A correction record may contain the input type, output claim, evidence, error category, corrected value, reviewer role, confidence, and final disposition. The memory supports four adaptation paths:
+\begin{enumerate}
+    \item prompt and schema refinement,
+    \item retrieval and evidence-ranking updates,
+    \item routing-policy calibration,
+    \item construction of curated training or evaluation data.
+\end{enumerate}
+
+Not every correction should be used for model training. Low-agreement or policy-sensitive cases may be retained as governance precedents instead.
+
+\section{Design Requirements}
+Table~\ref{tab:req} summarizes requirements for a dependable implementation.
+
+\begin{table}[t]
+\caption{Design Requirements for Risk-Adaptive HITL}
+\label{tab:req}
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{p{2.2cm}p{5.4cm}}
+\toprule
+\textbf{Requirement} & \textbf{Operational Meaning} \\
+\midrule
+Calibration & Risk scores should predict observed error and expected loss. \\
+Granularity & Review should operate at document, field, claim, or decision level as needed. \\
+Traceability & Every accepted claim should be linked to sources, tools, and reviewer actions. \\
+Role separation & Routine validation, expert adjudication, and governance should be distinguishable. \\
+Privacy & Sensitive data should remain within approved review boundaries. \\
+Queue control & Review capacity, urgency, and service-level objectives should influence routing. \\
+Learning safety & Corrections should be quality-checked before updating prompts or training data. \\
+Auditability & The system should preserve immutable records of model and human decisions. \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Evaluation Methodology}
+A meaningful evaluation must compare not only model accuracy but the performance of the full human--AI system. We recommend four baselines:
+\begin{enumerate}
+    \item manual analysis,
+    \item full LLM automation,
+    \item confidence-threshold HITL,
+    \item the proposed risk-adaptive HITL.
+\end{enumerate}
+
+\subsection{Tasks and Data}
+The framework should be tested across information-analysis tasks with different risk profiles: document field extraction, entity and relation extraction, multi-document summarization, policy compliance analysis, and evidence-based question answering. Each benchmark should include common cases, long-tail cases, contradictory evidence, incomplete evidence, adversarially misleading text, and distribution shifts.
+
+\subsection{Metrics}
+System quality should include task-specific precision, recall, F1, exact match, factual consistency, citation correctness, and omission rate. Human-effort metrics should include review time, number of inspected claims, edit distance, escalation rate, and cognitive workload. Operational metrics should include latency, cost per item, queue length, and service-level violations.
+
+Calibration can be measured using expected calibration error and risk--coverage curves. Let $R(c)$ be residual risk when the system autonomously processes a coverage fraction $c$. A strong selective system should reduce $R(c)$ more quickly than confidence-only routing as coverage decreases.
+
+For reviewer reliability, inter-rater agreement should be measured separately for validation and adjudication tasks. Reviewer disagreement is not always noise; it can indicate ambiguous policies, insufficient evidence, or underspecified schemas.
+
+\subsection{Research Questions}
+The following research questions guide empirical validation:
+\begin{itemize}
+    \item \textbf{RQ1:} Does risk-adaptive routing reduce residual error at equal human effort?
+    \item \textbf{RQ2:} Does claim-level review reduce review time without increasing omissions?
+    \item \textbf{RQ3:} Which intervention mode yields the highest value for each error type?
+    \item \textbf{RQ4:} How robust is the policy under domain and temporal drift?
+    \item \textbf{RQ5:} Does correction memory reduce repeated errors without amplifying reviewer bias?
+\end{itemize}
+
+\subsection{Ablation Studies}
+Ablations should remove evidence support, impact estimation, disagreement signals, correction memory, and role-aware routing one at a time. This reveals whether gains result from better risk estimation, more efficient interfaces, or continuous adaptation. A queue-capacity ablation should also test performance under constrained reviewer availability.
+
+\section{Discussion}
+\subsection{Scalability}
+HITL is often criticized for limited scalability \cite{klippa2025hitl}. The proposed framework addresses this by minimizing unnecessary review, reducing review granularity, and matching intervention depth to risk. Scalability nevertheless remains bounded by expert availability. Therefore, the goal is not to eliminate human work but to allocate scarce expertise where it has the highest marginal value.
+
+\subsection{Automation Bias and Reviewer Fatigue}
+Human presence does not guarantee correctness. Reviewers may over-trust fluent model outputs, miss subtle unsupported claims, or become inconsistent under high workload. Interfaces should therefore emphasize evidence, hide nonessential model rhetoric, randomize quality-control samples, and monitor reviewer behavior. Periodic blind checks can detect rubber-stamping.
+
+\subsection{Feedback Quality and Bias}
+Human corrections can encode organizational conventions, individual preferences, or social bias. Continuous learning must preserve provenance and distinguish factual correction from subjective preference. High-impact policy updates should require multi-reviewer approval or governance review.
+
+\subsection{Privacy and Deployment Boundaries}
+Externally managed HITL may offer elastic capacity, whereas self-managed review provides greater data control \cite{klippa2025hitl}. LLM-based information analysis often processes confidential source documents, so deployment decisions must account for data residency, access logging, model retention policies, and reviewer clearance. Hybrid designs may keep sensitive cases in-house while outsourcing low-risk normalization tasks.
+
+\section{Research Agenda}
+Several directions deserve further study. First, calibrated risk estimators should combine semantic uncertainty, evidence entailment, retrieval sufficiency, and downstream impact. Second, active learning can be integrated with routing so that reviewed cases improve both the task model and the review policy; recent surveys show a rapidly growing design space for LLM-based active learning \cite{xia2025active}. Third, human expertise should be modeled explicitly, enabling skill-based assignment and dynamic escalation. Fourth, organizations need standardized audit schemas for human--LLM decisions. Finally, longitudinal studies should examine whether HITL systems genuinely reduce human burden or merely shift it from routine processing to exception management and governance.
+
+\section{Conclusion}
+This paper rethinks human-in-the-loop design for LLM-based information analysis. Conventional confidence-threshold review is too narrow because LLM errors can be fluent, compositional, weakly calibrated, and context-dependent. We proposed a risk-adaptive architecture that combines claim-level risk estimation, evidence-grounded review, five intervention modes, expected-loss routing, and structured correction memory. The framework treats human participation as a set of differentiated control functions rather than a generic fallback. Future empirical work should test whether this design achieves lower residual risk at equal or lower human effort across realistic information-analysis domains.
+
+\begin{thebibliography}{00}
+
+\bibitem{klippa2025hitl}
+Klippa, ``Human-in-the-Loop Automation: How to Combine AI with Human Oversight,'' Mar. 2025. [Online]. Available: \url{https://www.klippa.com/en/blog/information/human-in-the-loop/}. Accessed: Jul. 24, 2026.
+
+\bibitem{xu2024survey}
+D. Xu, W. Chen, W. Peng, C. Zhang, T. Xu, X. Zhao, X. Wu, Y. Zheng, Y. Wang, and E. Chen, ``Large language models for generative information extraction: A survey,'' \emph{Frontiers of Computer Science}, vol. 18, no. 6, Art. no. 186357, 2024.
+
+\bibitem{hanafi2022comparative}
+M. Hanafi \emph{et al.}, ``A comparative analysis between human-in-the-loop systems and large language models for information extraction,'' in \emph{Proc. 3rd Workshop Data Science with Human-in-the-Loop}, 2022, pp. 43--50.
+
+\bibitem{schroeder2025aide}
+N. L. Schroeder, C. D. Jaldi, and S. Zhang, ``Large language models with human-in-the-loop validation for systematic review data extraction,'' arXiv:2501.11840, 2025.
+
+\bibitem{khraisha2023systematic}
+Q. Khraisha, S. Put, J. Kappenberg, A. Warraitch, and K. Hadfield, ``Can large language models replace humans in the systematic review process?'' arXiv:2310.17526, 2023.
+
+\bibitem{xia2025active}
+Y. Xia \emph{et al.}, ``A survey of LLM-based active learning,'' arXiv:2502.11767, 2025.
+
+\end{thebibliography}
+
+\end{document}
