@@ -12,23 +12,29 @@ The repository is organized into two folders:
 A dependency-free (Python standard library only) reference implementation and
 controlled synthetic experiment for the paper's core idea.
 
-- `risk_adaptive_hitl.py` — the risk-adaptive routing mechanism.
-- `run_experiment.py` — runs the simulation and writes tidy CSV output.
+- `risk_adaptive_hitl.py` — the risk-adaptive routing mechanism and baselines.
+- `simulation.py` — shared claim generator and loss evaluation.
+- `run_experiment.py` — primary matched-budget comparison.
+- `run_coverage.py` — risk–coverage sweep across review budgets.
+- `run_ablation.py` — signal ablation (one routing signal removed at a time).
 - `test_risk_adaptive_hitl.py` — unit tests.
-- `results/` — generated aggregate results (`summary.csv`, `shifted_summary.csv`).
+- `results/` — generated aggregate results (`summary.csv`, `shifted_summary.csv`,
+  `coverage.csv`, `ablation*.csv`).
 
-It compares full automation, lowest-confidence-first validation, and
-risk-adaptive routing (auto / validate / compare / adjudicate / govern), with
-confidence-only and risk-adaptive methods matched on the number of reviewed
-claims. Results report mean and sample standard deviation over independent
-seeds. This is a controlled synthetic experiment, not evidence of effectiveness
-on real users or production data.
+It compares full automation against four budget-matched routed policies — random
+review, lowest-confidence-first validation, impact-aware review, and
+risk-adaptive routing (auto / validate / compare / adjudicate / govern) — all
+matched on the number of reviewed claims. Results report mean and sample
+standard deviation over independent seeds. This is a controlled synthetic
+experiment, not evidence of effectiveness on real users or production data.
 
 ```bash
 cd code
 python3 -m unittest -v
 python3 run_experiment.py --output results/summary.csv
 python3 run_experiment.py --shifted --output results/shifted_summary.csv
+python3 run_coverage.py --output results/coverage.csv
+python3 run_ablation.py --output results/ablation.csv
 ```
 
 See [`code/README.md`](code/README.md) for details.
