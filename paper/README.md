@@ -10,17 +10,20 @@
 
 ## Files
 - `main.tex`: IEEEtran conference-format paper draft
-- `references.bib`: BibTeX references
+- `references.bib`: BibTeX references (kept in sync as a convenience; the draft
+  currently embeds its bibliography via `thebibliography`, so BibTeX is not
+  required to build)
 - `IEEEtran.cls`: IEEE LaTeX class file
 - `main.pdf`: compiled preview
 
 ## Build
+The bibliography is embedded in `main.tex`, so two `pdflatex` passes suffice:
 ```bash
-pdflatex main.tex
-bibtex main
 pdflatex main.tex
 pdflatex main.tex
 ```
+If you migrate the citations to `\bibliography{references}`, insert a
+`bibtex main` step between the passes.
 
 ## Notes
 - The paper is written as a framework/position paper and does not fabricate experimental results.
@@ -35,5 +38,6 @@ pdflatex main.tex
   after editing `main.tex`.
 - `../code/` contains the executable synthetic mechanism test and generated
   aggregate results cited by the paper.
-- Replace the placeholder author email before submission.
+- The author email is set to `leemgs@gmail.com`; confirm the affiliation contact
+  before submission.
 - For an IEEE journal submission, change `\documentclass[conference]{IEEEtran}` to `\documentclass[journal]{IEEEtran}` and adapt the author block.

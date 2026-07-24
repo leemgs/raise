@@ -16,13 +16,13 @@ Risk-Adaptive Oversight, Selective Verification, and Continuous Learning}
 \author{\IEEEauthorblockN{Geunsik Lim}
 \IEEEauthorblockA{Samsung Electronics\\
 Suwon, Republic of Korea\\
-Email: geunsik.lim@example.com}}
+Email: leemgs@gmail.com}}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Large language models (LLMs) increasingly support information analysis tasks such as document understanding, information extraction, evidence synthesis, classification, summarization, and decision support. However, conventional human-in-the-loop (HITL) designs often reduce human participation to a binary fallback: a model acts autonomously when confidence is high and sends low-confidence cases to a reviewer. This pattern is useful but insufficient for LLM-based information analysis because model confidence is often poorly calibrated, errors may remain fluent and plausible, and the cost of a mistake depends strongly on context. This paper rethinks HITL as a risk-adaptive control architecture rather than a simple exception-handling mechanism. We propose a framework that combines task-risk estimation, evidence-grounded generation, selective verification, role-aware review, correction memory, and continuous policy adaptation. The framework distinguishes five human intervention modes---label, validate, compare, adjudicate, and govern---and selects among them using expected loss rather than confidence alone. We formalize the routing objective, introduce measurable design requirements, and outline an evaluation protocol spanning accuracy, factual consistency, human effort, latency, cost, calibration, and reviewer disagreement. The resulting research agenda aims to make LLM-based information analysis safer, more scalable, and more accountable without assuming that either full automation or universal human review is desirable.
+Large language models (LLMs) increasingly support information analysis tasks such as document understanding, information extraction, evidence synthesis, classification, summarization, and decision support. However, conventional human-in-the-loop (HITL) designs often reduce human participation to a binary fallback: a model acts autonomously when confidence is high and sends low-confidence cases to a reviewer. This pattern is useful but insufficient for LLM-based information analysis because model confidence is often poorly calibrated, errors may remain fluent and plausible, and the cost of a mistake depends strongly on context. This paper rethinks HITL as a risk-adaptive control architecture rather than a simple exception-handling mechanism. We propose a framework that combines task-risk estimation, evidence-grounded generation, selective verification, role-aware review, correction memory, and continuous policy adaptation. The framework distinguishes five human intervention modes---label, validate, compare, adjudicate, and govern---and selects among them using expected loss rather than confidence alone. We formalize the routing objective, introduce measurable design requirements, and outline an evaluation protocol spanning accuracy, factual consistency, human effort, latency, cost, calibration, and reviewer disagreement. To make the mechanism inspectable we provide a dependency-free reference implementation and a controlled, matched-budget simulation that compares the router against random, confidence-only, and impact-aware review at an identical number of reviewed claims. The simulation exhibits a Pareto pattern: each single-signal baseline optimizes only one axis, whereas the composed policy attains the lowest expected loss overall while cutting high-impact errors by roughly 45\% relative to confidence-only routing, in-distribution and under a distribution shift. We are explicit that this is a mechanism test rather than a production result, and specify the conditions a confirmatory human-subjects study must add. The resulting research agenda aims to make LLM-based information analysis safer, more scalable, and more accountable without assuming that either full automation or universal human review is desirable.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -134,7 +134,7 @@ Table~\ref{tab:related}.
 \subsection{Strength of Contributions}
 The contributions are designed to be strong in the sense that matters for a
 framework paper: they are falsifiable and independently checkable rather than
-merely asserted. (1)~The formulation yields concrete, pre-registered predictions
+merely asserted. (1)~The formulation yields concrete, pre-specified predictions
 ---most sharply, that separating evidence from impact lowers \emph{expected loss}
 and high-consequence error at a fixed review budget, even when it does not lower
 unweighted error. (2)~The mechanism ships as a dependency-free reference
@@ -398,9 +398,20 @@ review, and the proposed router. All four routed methods review exactly the
 same number of claims (a 20\% target), so differences reflect \emph{which}
 claims are reviewed. Results are means over 30 independent seeds with 1,000
 claims per seed; correction outcomes are sampled using action-specific rates.
-Table~\ref{tab:synthetic} reports the pre-registered primary measures for the
+Table~\ref{tab:synthetic} reports the pre-specified primary measures for the
 default population, and Table~\ref{tab:shift} repeats them under a novelty
-distribution shift.
+distribution shift. \emph{Residual loss} is the mean error consequence that
+survives review (an unreviewed or imperfectly corrected error contributes its
+impact-weighted cost), and \emph{high-impact error} is the fraction of claims
+that both carry impact $\geq 0.7$ and remain wrong after routing; the unweighted
+\emph{error rate} counts any surviving error equally. All $\pm$ values are sample
+standard deviations across the 30 seeds. Because each mean aggregates 30 seeds,
+its standard error is about one-fifth of the tabulated standard deviation, so the
+residual-loss ordering across methods exceeds sampling noise. The simulation
+directly addresses RQ1 (residual error at equal effort) and RQ3 (which
+intervention fits which error type), and---through Table~\ref{tab:shift}---probes
+RQ4 (robustness under drift); RQ2 and RQ5 require the human study of
+Section~\ref{sec:threats}.
 
 \begin{table}[t]
 \caption{Controlled simulation at matched 20\% review rate (in-distribution)}
@@ -428,7 +439,7 @@ leaves 98\% more high-impact errors than impact review, and impact review
 carries 12\% more residual loss than the adaptive policy. The composed router is
 close to the best of both simultaneously: it attains the \emph{lowest} residual
 loss overall (.116, a 3.6\% reduction versus confidence HITL) while holding
-high-impact error to .015, within one standard error of the impact-only
+high-impact error to .015, within one standard deviation of the impact-only
 specialist. Relative to confidence HITL it removes 44.7\% of high-impact errors
 at the same review count. Random review, which spends the identical budget with
 no signal, trails every informed policy---evidence that the gains come from
@@ -548,6 +559,18 @@ Q. Khraisha, S. Put, J. Kappenberg, A. Warraitch, and K. Hadfield, ``Can large l
 
 \bibitem{xia2025active}
 Y. Xia \emph{et al.}, ``A survey of LLM-based active learning,'' arXiv:2502.11767, 2025.
+
+\bibitem{geifman2017selective}
+Y. Geifman and R. El-Yaniv, ``Selective classification for deep neural networks,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 30, 2017.
+
+\bibitem{mozannar2020consistent}
+H. Mozannar and D. Sontag, ``Consistent estimators for learning to defer to an expert,'' in \emph{Proc. 37th Int. Conf. Machine Learning (ICML)}, 2020, pp. 7076--7087.
+
+\bibitem{elkan2001foundations}
+C. Elkan, ``The foundations of cost-sensitive learning,'' in \emph{Proc. 17th Int. Joint Conf. Artificial Intelligence (IJCAI)}, 2001, pp. 973--978.
+
+\bibitem{ji2023survey}
+Z. Ji, N. Lee, R. Frieske, T. Yu, D. Su, Y. Xu, E. Ishii, Y. J. Bang, A. Madotto, and P. Fung, ``Survey of hallucination in natural language generation,'' \emph{ACM Computing Surveys}, vol. 55, no. 12, pp. 1--38, 2023.
 
 \end{thebibliography}
 
