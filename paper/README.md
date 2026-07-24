@@ -24,5 +24,7 @@ pdflatex main.tex
 
 ## Notes
 - The paper is written as a framework/position paper and does not fabricate experimental results.
+- `../code/` contains the executable synthetic mechanism test and generated
+  aggregate results cited by the paper.
 - Replace the placeholder author email before submission.
 - For an IEEE journal submission, change `\documentclass[conference]{IEEEtran}` to `\documentclass[journal]{IEEEtran}` and adapt the author block.

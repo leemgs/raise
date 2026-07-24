@@ -38,12 +38,20 @@ LLM-based information analysis differs in four important ways. First, uncertaint
 
 Accordingly, this paper argues that HITL should be redesigned as a \emph{risk-adaptive oversight system}. Instead of asking only ``Is the model confident?'', the system should ask: (1) what can go wrong, (2) how costly would the error be, (3) what evidence supports the output, (4) which type of human intervention is appropriate, and (5) how should the correction change future routing and generation behavior?
 
-This paper makes four contributions:
+This paper makes four contributions, scoped as a systems formulation and a
+controlled simulation rather than a claim of production effectiveness:
 \begin{itemize}
-    \item It identifies limitations of confidence-triggered HITL for LLM-based information analysis.
-    \item It proposes a risk-adaptive HITL architecture with five intervention modes and an expected-loss routing policy.
-    \item It defines measurable system requirements and an evaluation protocol that jointly considers model quality and human effort.
-    \item It presents a research agenda for scalable, accountable, and continuously improving human--LLM collaboration.
+    \item We operationalize the limitations of confidence-triggered HITL as a
+    claim-level risk vector that separates evidence weakness, consequence,
+    novelty, policy sensitivity, and disagreement.
+    \item We formulate heterogeneous intervention selection---not merely
+    review/no-review selection---as budget-constrained expected-loss routing
+    across five human roles.
+    \item We provide an executable, dependency-free reference implementation
+    and a matched-review-budget simulation that tests the mechanism under
+    in-distribution and shifted claim populations.
+    \item We define falsifiable research questions, ablations, human-effort
+    measures, and threats to validity for subsequent real-user evaluation.
 \end{itemize}
 
 \section{Background and Motivation}
@@ -86,6 +94,19 @@ The expected loss depends on a risk vector
 where the components represent factual inconsistency, weak source support, downstream impact, distributional novelty, policy sensitivity, and disagreement among models, tools, or reviewers.
 
 This formulation changes HITL from a confidence threshold into a constrained decision problem. It also permits different review actions for different failure modes.
+
+\subsection{Novelty Boundary}
+Selective prediction, active learning, cost-sensitive classification, and
+learning-to-defer already establish that uncertain or costly instances should
+not always be automated. Our novelty claim is therefore deliberately narrower:
+we compose these principles into a claim-level control policy for generative
+information analysis where the action space contains qualitatively different
+human interventions and where evidence support and downstream consequence are
+separate routing signals. Equation~\ref{eq:routing} is not itself a new
+optimization primitive. The proposed contribution is the risk representation,
+heterogeneous action semantics, correction lifecycle, and their testable
+integration. This boundary prevents relabeling confidence thresholding as a
+novel routing algorithm.
 
 \section{Proposed Risk-Adaptive HITL Framework}
 \subsection{Architecture Overview}
@@ -139,6 +160,21 @@ Rather than reviewing an entire generated report, the system decomposes output $
  s_i=\alpha(1-\text{support}_i)+\beta\,\text{impact}_i+\gamma\,\text{novelty}_i+\delta\,\text{disagreement}_i.
 \end{equation}
 Only claims with $s_i$ above a dynamic threshold are highlighted for human inspection. This reduces reviewer load and directs attention to the portions most likely to affect decision quality.
+
+\subsection{Executable Routing Procedure}
+For each claim, the reference implementation estimates an error probability
+$\hat p_i$ from pre-decision signals and assigns consequence $w_i$. For action
+$a$, a suitability-adjusted correction rate $\rho_{ia}$ estimates how much
+that intervention reduces error. The implemented score is
+\begin{equation}
+ J(i,a)=\hat p_i w_i(1-\rho_{ia})
+       +\lambda_h C_h(a)+\lambda_t C_t(a).
+\end{equation}
+The router selects the minimum-score action independently, while a binary
+search over $\lambda_h$ meets a target review count. Mandatory governance rules
+can override this choice. This decomposition makes assumptions inspectable:
+$\hat p_i$, $w_i$, $\rho_{ia}$, and costs must be calibrated or elicited on a
+deployment-specific validation set.
 
 \subsection{Evidence-Grounded Interfaces}
 A reviewer should not receive only the generated answer. The interface should present: (1) the exact claim under review, (2) supporting and contradicting passages, (3) source metadata, (4) model rationale in a non-authoritative form, (5) uncertainty and risk indicators, and (6) allowed corrective actions. Evidence-first review reduces the temptation to accept fluent output without verification.
@@ -209,6 +245,55 @@ The following research questions guide empirical validation:
 
 \subsection{Ablation Studies}
 Ablations should remove evidence support, impact estimation, disagreement signals, correction memory, and role-aware routing one at a time. This reveals whether gains result from better risk estimation, more efficient interfaces, or continuous adaptation. A queue-capacity ablation should also test performance under constrained reviewer availability.
+
+\subsection{Controlled Reference Experiment}
+We accompany the framework with a synthetic mechanism test in
+\texttt{code/}. Each generated claim contains confidence, evidence support,
+impact, novelty, disagreement, policy sensitivity, and a hidden Bernoulli error
+outcome. The generator intentionally permits fluent unsupported errors to have
+high confidence. We compare full automation, lowest-confidence-first
+validation, and the proposed router. The two HITL methods receive exactly the
+same 20\% claim-review rate. Results are means over 30 independent seeds with
+1,000 claims per seed; correction outcomes are sampled using action-specific
+rates. Table~\ref{tab:synthetic} reports the pre-registered primary measures for
+the default population.
+
+\begin{table}[t]
+\caption{Controlled simulation at matched 20\% review rate}
+\label{tab:synthetic}
+\centering
+\begin{tabular}{lccc}
+\toprule
+\textbf{Method} & \textbf{Error rate} & \textbf{Residual loss} &
+\textbf{High-impact error} \\
+\midrule
+Automation & .262$\pm$.012 & .167$\pm$.007 & .036$\pm$.005 \\
+Confidence HITL & .188$\pm$.013 & .121$\pm$.008 & .027$\pm$.004 \\
+Risk-adaptive & .200$\pm$.013 & .116$\pm$.008 & .015$\pm$.004 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The adaptive policy does not dominate every metric: confidence routing obtains
+lower unweighted error, while risk-adaptive routing obtains 3.6\% lower
+residual loss and 44.7\% fewer high-impact errors relative to confidence HITL
+at the same number of reviewed claims. This tradeoff is consistent with, but
+does not prove, the expected-loss objective. The adaptive mean human-cost unit
+is .206 versus .200 because some claims receive comparison rather than simple
+validation. All generated summary CSV files, seeds, parameters, and unit tests
+are included for exact reproduction.
+
+\subsection{Threats to Validity}
+The simulation shares functional assumptions with the router and therefore
+tests implementation behavior, not external validity. Its action correction
+rates are stipulated, reviewer time is represented by cost units, signals are
+fully observed, and claims are treated independently. It cannot establish
+calibration on real LLMs, causal benefit of an interface, resistance to
+automation bias, or organizational feasibility. A confirmatory study must
+freeze the policy before evaluation, use held-out naturally occurring errors,
+measure actual reviewer time and disagreement, report confidence intervals,
+and compare against impact-aware and random-review baselines in addition to
+confidence routing.
 
 \section{Discussion}
 \subsection{Scalability}
