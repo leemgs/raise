@@ -84,7 +84,7 @@ H.~Mozannar and D.~Sontag, ``Consistent estimators for learning to defer to an e
 D.~Madras, T.~Pitassi, and R.~Zemel, ``Predict responsibly: Improving fairness and accuracy by learning to defer,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol.~31, 2018.
 
 \bibitem{elkan2001foundations}
-C.~Elkan, ``The foundations of cost-sensitive learning,'' in \emph{Proc. 17th Int. Joint Conf. Artif. Intell. (IJCAI)}, 2001, pp. 973--978.
+C.~Elkan, ``The foundations of cost-sensitive learning,'' in \emph{Proc. 17th Int. Joint Conf. Artif. Intell. (IJCAI)}, 2001, pp. 973--977.
 
 \bibitem{xia2025active}
 Y.~Xia, S.~Mukherjee, Z.~Xie, J.~Wu, X.~Li, R.~Aponte, H.~Lyu, J.~Barrow \emph{et~al.}, ``From selection to generation: A survey of {LLM}-based active learning,'' arXiv:2502.11767, 2025.
