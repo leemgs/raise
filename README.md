@@ -84,6 +84,8 @@ pdflatex main.tex && bibtex main && pdflatex main.tex && pdflatex main.tex
 
 - `check_layout.py` — geometry audit of the built PDF (margins, column edges,
   gutter crossings); must report `violations=0`.
+- `check_numbers.py` — cross-checks every table cell in the manuscript against
+  the CSV that produced it; must report `mismatches: 0`.
 - `check_dois.py`, `verify_refs.py` — bibliography verification against
   Crossref and arXiv.
 

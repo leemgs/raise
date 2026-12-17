@@ -66,7 +66,19 @@ cross a body margin, and body content must sit in one column or span the full
 text width (full-width floats and centred title material excepted). Exit status
 is non-zero on any violation. Expected result: `violations=0`.
 
-## 6. Audit the bibliography
+## 6. Audit the numbers
+
+```bash
+python3 tools/check_numbers.py
+```
+
+Every cell of every table in `paper/main.tex` is compared with the CSV it came
+from (means within the third-decimal rounding, paired differences within their
+printed precision). Expected result: `total cells: 37`, `mismatches: 0`. If a
+script is rerun with different parameters, this check fails until the manuscript
+is updated — which is the point.
+
+## 7. Audit the bibliography
 
 ```bash
 python3 tools/check_dois.py      # Crossref DOI records + arXiv identifiers

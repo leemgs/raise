@@ -805,31 +805,33 @@ which is what happens when reviewers correct less than the deployment assumed.
 \textbf{Conf.} & \textbf{Impact} & \textbf{Adapt.} \\
 \midrule
 $\sigma=0.00$ & .121 & .130 & \textbf{.116} & .027 & \textbf{.013} & .015 \\
-$\sigma=0.05$ & .123 & .129 & \textbf{.117} & .027 & \textbf{.015} & .015 \\
+$\sigma=0.05$ & .123 & .130 & \textbf{.117} & .027 & .015 & .015 \\
 $\sigma=0.10$ & .128 & .130 & \textbf{.118} & .028 & .017 & \textbf{.016} \\
-$\sigma=0.15$ & .131 & .131 & \textbf{.121} & .029 & .019 & \textbf{.018} \\
-$\sigma=0.20$ & .133 & .132 & \textbf{.123} & .029 & .020 & .020 \\
-$\sigma=0.30$ & .136 & .134 & \textbf{.128} & .030 & .022 & .022 \\
+$\sigma=0.15$ & .131 & .131 & \textbf{.121} & .029 & .018 & .018 \\
+$\sigma=0.20$ & .133 & .133 & \textbf{.123} & .029 & .020 & .020 \\
+$\sigma=0.30$ & .136 & .135 & \textbf{.128} & .030 & .022 & .022 \\
 \midrule
 $k=1.0$ & .121 & .130 & \textbf{.116} & .027 & \textbf{.013} & .015 \\
-$k=0.8$ & .130 & .137 & \textbf{.126} & .029 & \textbf{.018} & .019 \\
-$k=0.6$ & .139 & .144 & \textbf{.136} & .031 & \textbf{.022} & .023 \\
+$k=0.8$ & .130 & .137 & \textbf{.126} & .028 & \textbf{.018} & .019 \\
+$k=0.6$ & .140 & .144 & \textbf{.136} & .030 & \textbf{.022} & .023 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 Two results in Table~\ref{tab:robust} matter for a deployment claim. First, the
 expected-loss advantage is robust: the router keeps the lowest residual loss at
-every noise level and every correction-rate scale, and its margin over confidence
-routing is stable at 4--6\% relative. Second, the \emph{high-consequence}
-advantage is conditional. It holds while signals are informative ($\sigma \leq
-0.15$) and while interventions are at least 80\% as corrective as stipulated; it
-disappears at $\sigma \geq 0.20$ and reverses slightly when correction rates fall
-to 60\% (.023 versus .022 for the impact-only specialist). The practical reading
-is that consequence-weighted claim selection is worth its extra human-cost unit
-only when the evidence and impact estimates that feed it can be trusted, and that
-when reviewers correct little, spending the budget on the costliest claims alone
-is at least as good.
+every noise level and every correction-rate scale. Against confidence routing its
+margin grows from 3.6\% at zero noise to 6.0--7.9\% under noise, and narrows to
+3.3\% and 2.6\% when correction rates fall to 80\% and 60\% of the stipulated
+level. Second, the \emph{high-consequence} advantage is narrower than the primary
+study suggests. The router stays at or below the impact-only specialist on
+high-impact error up to $\sigma=0.15$ and equals it beyond, but it is already
+marginally worse than that specialist once correction rates drop to 80\% (.019
+versus .018) and stays so at 60\% (.023 versus .022). The practical reading is
+that consequence-weighted claim selection is worth its extra human-cost unit only
+while the evidence and impact estimates that feed it can be trusted, and that
+when reviewers correct little, spending the whole budget on the costliest claims
+alone is at least as good.
 
 \subsection{Error Analysis: Where the Residual Risk Survives}
 \label{sec:errors}
