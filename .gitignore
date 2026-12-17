@@ -1,3 +1,6 @@
 .env
 __pycache__/
 *.py[cod]
+paper/*.log
+!paper/main.log
+paper/*.blg

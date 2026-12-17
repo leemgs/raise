@@ -1,4 +1,4 @@
-\documentclass[conference]{IEEEtran}
+\documentclass[journal]{IEEEtran}
 
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
@@ -10,6 +10,8 @@
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
 
+\begin{document}
+
 \title{Rethinking Human-in-the-Loop for LLM-Based Information Analysis:\\
 Risk-Adaptive Oversight, Selective Verification, and Continuous Learning}
 
@@ -18,82 +20,279 @@ Risk-Adaptive Oversight, Selective Verification, and Continuous Learning}
 Suwon, Republic of Korea\\
 Email: leemgs@gmail.com}}
 
-\begin{document}
+\markboth{IEEE Transactions on Human-Machine Systems, submission}%
+{Lim: Risk-Adaptive Human-in-the-Loop for LLM-Based Information Analysis}
+
 \maketitle
 
 \begin{abstract}
-Large language models (LLMs) increasingly support information analysis tasks such as document understanding, information extraction, evidence synthesis, classification, summarization, and decision support. However, conventional human-in-the-loop (HITL) designs often reduce human participation to a binary fallback: a model acts autonomously when confidence is high and sends low-confidence cases to a reviewer. This pattern is useful but insufficient for LLM-based information analysis because model confidence is often poorly calibrated, errors may remain fluent and plausible, and the cost of a mistake depends strongly on context. This paper rethinks HITL as a risk-adaptive control architecture rather than a simple exception-handling mechanism. We propose a framework that combines task-risk estimation, evidence-grounded generation, selective verification, role-aware review, correction memory, and continuous policy adaptation. The framework distinguishes five human intervention modes---label, validate, compare, adjudicate, and govern---and selects among them using expected loss rather than confidence alone. We formalize the routing objective, introduce measurable design requirements, and outline an evaluation protocol spanning accuracy, factual consistency, human effort, latency, cost, calibration, and reviewer disagreement. To make the mechanism inspectable we provide a dependency-free reference implementation and a controlled, matched-budget simulation that compares the router against random, confidence-only, and impact-aware review at an identical number of reviewed claims. The simulation exhibits a Pareto pattern: each single-signal baseline optimizes only one axis, whereas the composed policy attains the lowest expected loss overall while cutting high-impact errors by roughly 45\% relative to confidence-only routing, in-distribution and under a distribution shift. We are explicit that this is a mechanism test rather than a production result, and specify the conditions a confirmatory human-subjects study must add. The resulting research agenda aims to make LLM-based information analysis safer, more scalable, and more accountable without assuming that either full automation or universal human review is desirable.
+Large language models (LLMs) increasingly support information analysis:
+document understanding, information extraction, evidence synthesis,
+classification, summarization, and decision support. Conventional
+human-in-the-loop (HITL) designs, however, reduce human participation to a
+binary fallback: the model acts alone when confidence is high and sends
+low-confidence cases to a reviewer. Human-machine systems research has long
+argued that the level of automation should be chosen rather than
+assumed~\cite{parasuraman2000model}; LLM analysis makes that choice
+finer-grained, because confidence is often miscalibrated, errors remain fluent
+and plausible, and the cost of an error depends on context. This paper turns the
+design principle into a per-claim, budget-constrained, auditable decision. We
+contribute (i)~a claim-level risk vector that separates evidence weakness,
+consequence, novelty, policy sensitivity, and disagreement; (ii)~a formulation of
+heterogeneous intervention selection across five human roles---label, validate,
+compare, adjudicate, and govern---as expected-loss routing; (iii)~a
+dependency-free reference implementation with unit tests and released result
+files; and (iv)~a matched-budget mechanism study reporting paired effect sizes,
+signal-noise perturbation, and misspecified correction rates. Each single-signal
+baseline optimizes one axis---confidence review minimizes unweighted error,
+impact-aware review minimizes high-consequence error---while the composed router
+attains the lowest expected loss (0.116 versus 0.121; 95\% paired CI
+$[-0.0068,-0.0018]$) and removes 44.7\% of high-impact errors at an identical
+review count. The expected-loss advantage survives signal noise and correction
+rates 40\% below the stipulated level; the high-consequence advantage over an
+impact-only policy does not. Because the study is a mechanism test rather than a
+field result, we specify the design and the confirmatory protocol a field
+evaluation must add.
 \end{abstract}
 
 \begin{IEEEkeywords}
-human-in-the-loop, large language models, information analysis, information extraction, selective prediction, human--AI collaboration, trustworthy AI
+Human-in-the-loop, human--automation interaction, large language models,
+information analysis, human oversight, selective prediction, decision support.
 \end{IEEEkeywords}
 
 \section{Introduction}
-Large language models have expanded the scope of information analysis beyond conventional extraction and classification. A single model can read heterogeneous documents, normalize entities, infer relationships, generate summaries, compare evidence, and explain decisions. This flexibility enables rapid automation, but it also creates a new reliability problem: an LLM may produce a coherent answer even when source evidence is incomplete, ambiguous, contradictory, or absent.
+Large language models have expanded the scope of information analysis beyond
+conventional extraction and classification. A single model can read
+heterogeneous documents, normalize entities, infer relationships, generate
+summaries, compare evidence, and explain decisions. This flexibility enables
+rapid automation, but it also creates a new reliability problem: an LLM may
+produce a coherent answer even when source evidence is incomplete, ambiguous,
+contradictory, or absent~\cite{ji2023survey,farquhar2024detecting}.
 
-Human-in-the-loop (HITL) automation is commonly presented as a practical compromise between manual processing and full automation. In a typical implementation, the AI handles routine cases while humans review uncertain or high-stakes outputs. Industry guidance emphasizes that HITL can improve accuracy, handle edge cases, and provide a feedback loop for model improvement, while acknowledging limitations in cost, scalability, and role definition \cite{klippa2025hitl}. This logic is sound, yet its prevailing implementation is frequently inherited from earlier classification and optical character recognition workflows, where confidence scores map relatively directly to discrete errors.
+Human-in-the-loop (HITL) automation is commonly presented as a practical
+compromise between manual processing and full automation. In a typical
+implementation the AI handles routine cases while humans review uncertain or
+high-stakes outputs. Surveys of HITL practice report that human review can
+improve accuracy, handle edge cases, and supply feedback for model improvement,
+while noting its cost, its latency, and the difficulty of defining who is
+responsible for what~\cite{wu2022survey,mosqueira2023human}. This logic is sound,
+yet its prevailing implementation is inherited from earlier classification and
+optical-character-recognition workflows, where a confidence score maps fairly
+directly onto a discrete error.
 
-LLM-based information analysis differs in four important ways. First, uncertainty is multidimensional: the model may be certain about a syntactically valid output but wrong about its factual basis. Second, outputs are often compositional, so a single response can contain both reliable and unreliable claims. Third, risk depends on use context; the same error may be harmless in exploratory analysis and severe in legal, financial, medical, or security decisions. Fourth, human feedback is not uniform: labeling, validation, adjudication, and governance require different expertise and interfaces.
+LLM-based information analysis differs in four important ways. First,
+uncertainty is multidimensional: the model may be certain about a syntactically
+valid output but wrong about its factual basis. Second, outputs are
+compositional, so a single response can contain both reliable and unreliable
+claims~\cite{min2023factscore,dhuliawala2024chain}. Third, risk depends on use
+context; the same error may be harmless in exploratory analysis and severe in
+legal, financial, medical, or security decisions~\cite{parasuraman1997humans}.
+Fourth, human feedback is not uniform: labeling, validation, adjudication, and
+governance require different expertise, interfaces, and authority.
 
-Accordingly, this paper argues that HITL should be redesigned as a \emph{risk-adaptive oversight system}. Instead of asking only ``Is the model confident?'', the system should ask: (1) what can go wrong, (2) how costly would the error be, (3) what evidence supports the output, (4) which type of human intervention is appropriate, and (5) how should the correction change future routing and generation behavior?
+Placing the problem this way connects it to a long line of human-machine systems
+research on function allocation and levels of
+automation~\cite{parasuraman2000model,vagia2016literature}, where the design
+question is not whether the machine can perform a step but which part of the task
+should be the human's, and at what level of authority. Our claim to that field is
+that LLM-based analysis changes the answer in a specific, testable way:
+allocation has to be decided per claim, after generation, under a review budget,
+and with a record of who decided what. The framework, the released
+implementation, and the perturbation studies are offered so that this claim can
+be falsified rather than asserted, and Section~\ref{sec:threats} marks where it
+is not yet supported.
 
-This paper makes four contributions, scoped as a systems formulation and a
-controlled simulation rather than a claim of production effectiveness:
+Accordingly, this paper argues that HITL should be redesigned as a
+\emph{risk-adaptive oversight system}. Instead of asking only ``Is the model
+confident?'', the system should ask: (1)~what can go wrong, (2)~how costly would
+the error be, (3)~what evidence supports the output, (4)~which type of human
+intervention is appropriate, and (5)~how should the correction change future
+routing and generation behavior?
+
+This paper makes four contributions, scoped as a systems formulation plus a
+controlled mechanism study rather than a claim of field effectiveness:
 \begin{itemize}
-    \item We operationalize the limitations of confidence-triggered HITL as a
-    claim-level risk vector that separates evidence weakness, consequence,
-    novelty, policy sensitivity, and disagreement.
-    \item We formulate heterogeneous intervention selection---not merely
-    review/no-review selection---as budget-constrained expected-loss routing
-    across five human roles.
-    \item We provide an executable, dependency-free reference implementation
-    and a matched-review-budget simulation that tests the mechanism under
-    in-distribution and shifted claim populations.
-    \item We define falsifiable research questions, ablations, human-effort
-    measures, and threats to validity for subsequent real-user evaluation.
+\item We operationalize the limitations of confidence-triggered HITL as a
+claim-level risk vector that separates evidence weakness, consequence, novelty,
+policy sensitivity, and disagreement.
+\item We formulate heterogeneous intervention selection---not merely
+review/no-review selection---as budget-constrained expected-loss routing across
+five human roles, and we place that formulation in the lineage of
+types-and-levels-of-automation frameworks~\cite{parasuraman2000model}.
+\item We provide an executable, dependency-free reference implementation whose
+every reported number reproduces from released scripts, together with paired
+confidence intervals, a signal-ablation study, and perturbations of the two
+assumptions that flatter the mechanism most: exact signal observation and
+correctly stipulated correction rates.
+\item We define design requirements, falsifiable research questions, and threats
+to validity that specify what a confirmatory human-subjects study must add.
 \end{itemize}
 
-\section{Background and Motivation}
-\subsection{From Manual Review to Human--AI Collaboration}
-Traditional manual information processing offers flexibility and contextual judgment but is expensive, slow, and difficult to scale. Fully automated systems reduce latency and cost but may fail on poor-quality inputs, unfamiliar formats, missing fields, or ambiguous cases. HITL combines automated processing with targeted human intervention. Common deployments place humans either at the beginning of a loop, where they create labels or rules, or at the end, where they verify model outputs \cite{klippa2025hitl}.
+\section{Related Work and Positioning}
+\label{sec:related}
+We position the framework against five established families that also decide
+when a machine should not act alone, plus the calibration and grounding
+literature that supplies the signals such a decision needs.
+Table~\ref{tab:related} contrasts them along the axes that govern LLM-based
+information analysis.
 
-This design has been applied to document processing, identity verification, invoice analysis, anonymization, and compliance workflows. The practical lesson is that humans add the most value when model errors are consequential, when data are atypical, or when business rules require interpretation. Yet the same lesson also exposes a scaling problem: sending every difficult item to a reviewer can turn the human queue into the bottleneck.
+\subsection{Human-in-the-Loop and Levels of Automation}
+The human-factors literature has long treated automation as a continuum rather
+than a switch. The types-and-levels-of-automation model assigns a level of
+automation separately to four functions---information acquisition, information
+analysis, decision selection, and action
+implementation~\cite{parasuraman2000model}, and later taxonomies refine how many
+levels exist and how they should be
+chosen~\cite{vagia2016literature}. Two lessons carry over directly. Automation
+that removes the operator from the middle of a process leaves the operator
+unable to handle the exceptions that remain~\cite{bainbridge1983ironies}, and
+reliance on automation is only appropriate when trust is calibrated to actual
+capability~\cite{lee2004trust,parasuraman1997humans}. Mixed-initiative
+interfaces made the same point operationally: the system should decide when to
+ask for help by comparing the expected value of asking against the expected cost
+of acting~\cite{horvitz1999principles}, and interaction guidelines now codify
+when an AI system should support efficient invocation, dismissal, and
+correction~\cite{amershi2019guidelines}.
 
-\subsection{LLMs for Information Analysis}
-Information extraction converts unstructured text into structured representations such as entities, relations, events, and records. Recent work surveys the use of generative LLMs across information extraction tasks and highlights both their flexibility and their unresolved reliability challenges \cite{xu2024survey}. LLMs also support broader information-analysis pipelines that combine retrieval, extraction, synthesis, and natural-language reporting.
+Our framework keeps this lineage and changes two things. The unit of allocation
+is the \emph{claim} inside a generated analysis rather than a whole function or
+document, and the allocated quantity is not a level on a single
+human--machine axis but a choice among qualitatively different interventions,
+each with its own cost and error-reduction profile. In that sense the router is
+a per-claim, budget-constrained reinterpretation of level allocation, not a new
+optimization primitive.
 
-Prior comparisons between HITL systems and large language models in information extraction show that the two approaches have complementary strengths rather than a simple replacement relationship \cite{hanafi2022comparative}. More recent studies in systematic-review data extraction similarly find that LLMs can reduce effort but still require human validation for dependable use \cite{schroeder2025aide,khraisha2023systematic}. These findings motivate a design in which the model and human are assigned differentiated responsibilities.
+\subsection{LLM-Based Information Analysis}
+Information extraction converts unstructured text into structured
+representations such as entities, relations, events, and records, and recent
+surveys document both the flexibility of generative LLMs across these tasks and
+their unresolved reliability problems~\cite{xu2024survey}. Direct comparisons of
+HITL systems against LLMs in extraction work find complementary rather than
+substitutive strengths~\cite{hanafi2022comparative}, and studies of systematic
+review extraction reach the same conclusion: LLMs reduce effort but still need
+human validation for dependable
+use~\cite{schroeder2025aide,khraisha2023systematic}. These findings motivate a
+design in which the model and the human are assigned differentiated
+responsibilities rather than the model being trusted or replaced wholesale, and
+they are why the routing unit in this paper is the individual claim rather than
+the document.
 
-\subsection{Why Confidence-Only Routing Is Not Enough}
-A common HITL rule is
-\begin{equation}
-\text{review}(x)=\mathbb{I}[c(x)<\tau],
-\end{equation}
-where $c(x)$ is a model confidence score and $\tau$ is a threshold. This rule assumes that confidence is calibrated, error cost is uniform, and each case has a single scalar uncertainty. For LLM outputs, these assumptions are often violated.
+\subsection{Selective Prediction, Learning to Defer, and Cost-Sensitive Learning}
+Selective prediction learns a reject option that trades coverage for
+accuracy~\cite{geifman2017selective,geifman2019selectivenet}. Learning to defer
+goes further and trains a policy that hands an instance to an expert while
+modeling the expert's own error~\cite{mozannar2020consistent,madras2018predict}.
+Cost-sensitive learning weights errors by a cost
+matrix~\cite{elkan2001foundations}. All three treat a decision as a single
+instance with a single fallback.
 
-Consider a report containing ten claims. Nine may be directly supported by evidence while one is fabricated. A response-level confidence score hides this internal variation. Similarly, a minor formatting uncertainty may trigger review even though it has little business impact, while a highly fluent but unsupported claim may bypass review. Therefore, routing must account for evidence, impact, novelty, and disagreement in addition to confidence.
+\subsection{Active Learning and Interactive Machine Learning}
+Active learning selects items whose labels most improve the model, and recent
+surveys extend it to LLM settings~\cite{xia2025active}. Interactive machine
+learning instead studies how people teach and correct models over
+time~\cite{amershi2014power}. Our routing optimizes per-decision residual risk
+under a review budget rather than long-run model improvement; the two meet in
+correction memory (Section~\ref{sec:memory}), where routed reviews become
+training and evaluation data.
+
+\subsection{Uncertainty, Calibration, and Grounding Signals}
+Modern neural networks are frequently overconfident, so a raw confidence score
+is a weak proxy for the probability of being
+right~\cite{guo2017calibration}. LLMs can partially verbalize their own
+uncertainty~\cite{kadavath2022language}, ensemble disagreement supplies a second
+uncertainty signal~\cite{lakshminarayanan2017simple}, sample-level consistency
+supplies a third~\cite{wang2023selfconsistency}, and semantic entropy detects
+confabulation better than token-level likelihood~\cite{farquhar2024detecting}.
+Grounding offers a complementary and cheaper signal: atomic factual
+decomposition scores long-form output claim by
+claim~\cite{min2023factscore}, and deliberate verification passes reduce
+unsupported statements~\cite{dhuliawala2024chain}. Our risk vector is designed
+to consume exactly these heterogeneous signals instead of collapsing them into
+one scalar.
+
+\subsection{Comparative Positioning}
+\textbf{Confidence-threshold HITL} routes low-confidence items to a
+reviewer~\cite{horvitz1999principles}. It is simple and widely deployed, but it
+assumes a calibrated scalar confidence and a uniform error cost, assumptions
+LLM outputs routinely violate~\cite{guo2017calibration}. Our router subsumes it
+as the special case in which only the confidence term is active and the action
+set is $\{$auto, validate$\}$.
+
+\textbf{Selective prediction} optimizes an accuracy--coverage frontier but
+treats every rejected instance identically and offers one fallback
+action~\cite{geifman2017selective}. We keep its coverage discipline
+(Section~\ref{sec:coverage}) while making both the risk signal and the fallback
+action heterogeneous.
+
+\textbf{Learning-to-defer} is the closest in spirit, but it assumes one expert
+and one deferral action per instance~\cite{mozannar2020consistent}. We
+generalize deferral into five differentiated human roles selected by expected
+loss.
+
+\textbf{Cost-sensitive learning} contributes consequence weighting, which we
+adopt at the claim level while keeping consequence \emph{separate} from evidence
+weakness rather than folding both into a single threshold.
+
+\textbf{Active-learning HITL} optimizes long-run model improvement rather than
+per-decision residual risk~\cite{xia2025active}; the two are complementary, and
+correction memory is where they connect.
+
+This positioning yields a deliberately narrow novelty claim, stated next to the
+formulation it qualifies.
+
+\begin{table}[t]
+\caption{Comparative positioning against related oversight families}
+\label{tab:related}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{2.85cm}ccccc}
+\toprule
+\textbf{Capability} & \textbf{LoA} & \textbf{Sel.} & \textbf{L2D} &
+\textbf{Cost} & \textbf{Ours} \\
+ & \cite{parasuraman2000model} & \cite{geifman2017selective} &
+ \cite{mozannar2020consistent} & \cite{elkan2001foundations} & \\
+\midrule
+Claim-level unit        & --- & --- & --- & --- & \checkmark \\
+Heterogeneous actions   & partial & --- & --- & --- & \checkmark \\
+Evidence $\neq$ impact  & --- & --- & --- & partial & \checkmark \\
+Consequence weight      & \checkmark & --- & \checkmark & \checkmark & \checkmark \\
+Budget-matched          & partial & \checkmark & partial & --- & \checkmark \\
+Correction lifecycle    & partial & --- & --- & --- & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \section{Problem Formulation}
-Let $x$ denote an input information-analysis task, such as extracting obligations from a contract or summarizing evidence across reports. An LLM produces output $y$ together with evidence traces $e$, uncertainty signals $u$, and provenance metadata $p$. The system selects an action $a$ from
+Let $x$ denote an input information-analysis task, such as extracting
+obligations from a contract or summarizing evidence across reports. An LLM
+produces output $y$ together with evidence traces $e$, uncertainty signals $u$,
+and provenance metadata $p$. The system selects an action $a$ from
 \begin{equation}
 \mathcal{A}=\{\text{auto},\text{label},\text{validate},\text{compare},\text{adjudicate},\text{govern}\}.
 \end{equation}
 
-Each action incurs a human cost $C_h(a)$, a latency cost $C_t(a)$, and a residual error loss $L(y,a\mid x)$. The routing policy should minimize expected total cost:
+Each action incurs a human cost $C_h(a)$, a latency cost $C_t(a)$, and a
+residual error loss $L(y,a\mid x)$. The routing policy should minimize expected
+total cost:
 \begin{equation}
  a^*=\arg\min_{a\in\mathcal{A}} \mathbb{E}[L(y,a\mid x)] + \lambda_h C_h(a)+\lambda_t C_t(a),
 \label{eq:routing}
 \end{equation}
-subject to domain constraints such as privacy, regulatory requirements, and minimum review coverage.
+subject to domain constraints such as privacy, regulatory requirements, and
+minimum review coverage.
 
 The expected loss depends on a risk vector
 \begin{equation}
  r(x,y)=\left[r_{fact},r_{source},r_{impact},r_{novel},r_{policy},r_{disagree}\right],
 \end{equation}
-where the components represent factual inconsistency, weak source support, downstream impact, distributional novelty, policy sensitivity, and disagreement among models, tools, or reviewers.
+where the components represent factual inconsistency, weak source support,
+downstream impact, distributional novelty, policy sensitivity, and disagreement
+among models, tools, or reviewers.
 
-This formulation changes HITL from a confidence threshold into a constrained decision problem. It also permits different review actions for different failure modes.
+This formulation changes HITL from a confidence threshold into a constrained
+decision problem, and it permits different review actions for different failure
+modes.
 
 \subsection{Novelty}
 \label{sec:novelty}
@@ -101,9 +300,11 @@ Selective prediction~\cite{geifman2017selective}, active
 learning~\cite{xia2025active}, cost-sensitive
 classification~\cite{elkan2001foundations}, and learning-to-defer
 \cite{mozannar2020consistent} already establish that uncertain or costly
-instances should not always be automated. Our novelty claim is therefore
-deliberately narrower, and rests on three distinctions that no single prior
-line combines.
+instances should not always be automated, and
+types-and-levels-of-automation frameworks already establish that the human role
+can be graded~\cite{parasuraman2000model}. Our novelty claim is therefore
+deliberately narrower, and rests on three distinctions that no single prior line
+combines.
 
 \emph{First, the unit of control is the claim, not the response.} Selective
 prediction and learning-to-defer decide whether to abstain or defer on a whole
@@ -113,10 +314,11 @@ either over-reviews correct claims or ships fluent unsupported
 ones~\cite{ji2023survey}. We route each decomposed claim independently.
 
 \emph{Second, the action space is heterogeneous.} Learning-to-defer routes to a
-single ``expert''; our router chooses among qualitatively different
-interventions---label, validate, compare, adjudicate, and govern---each with
-its own cost, latency, and error-reduction profile, and selects the cheapest
-intervention that adequately reduces risk.
+single ``expert''; level-of-automation taxonomies assign a level to a function
+before deployment; our router chooses among qualitatively different
+interventions---label, validate, compare, adjudicate, and govern---each with its
+own cost, latency, and error-reduction profile, and selects the cheapest
+intervention that adequately reduces risk for the claim at hand.
 
 \emph{Third, evidence support and downstream consequence are separate routing
 signals.} Confidence thresholding collapses uncertainty and cost into one
@@ -125,108 +327,54 @@ what lets the policy protect high-consequence claims without simply reviewing
 the least-confident ones.
 
 Equation~\ref{eq:routing} is not itself a new optimization primitive. The
-proposed contribution is the risk representation, heterogeneous action
-semantics, correction lifecycle, and their testable integration. This boundary
-prevents relabeling confidence thresholding as a novel routing algorithm.
-Section~\ref{sec:related} makes the positioning concrete in
-Table~\ref{tab:related}.
+proposed contribution is the risk representation, the heterogeneous action
+semantics, the correction lifecycle, and their testable integration. This
+boundary prevents relabeling confidence thresholding as a novel routing
+algorithm.
 
 \subsection{Strength of Contributions}
 The contributions are designed to be strong in the sense that matters for a
-framework paper: they are falsifiable and independently checkable rather than
-merely asserted. (1)~The formulation yields concrete, pre-specified predictions
----most sharply, that separating evidence from impact lowers \emph{expected loss}
-and high-consequence error at a fixed review budget, even when it does not lower
+framework paper: falsifiable and independently checkable rather than merely
+asserted. (1)~The formulation yields concrete, pre-specified predictions---most
+sharply, that separating evidence from impact lowers \emph{expected loss} and
+high-consequence error at a fixed review budget, even when it does not lower
 unweighted error. (2)~The mechanism ships as a dependency-free reference
-implementation with unit tests, fixed seeds, and released summary CSVs, so every
-number in Section~\ref{sec:eval} reproduces exactly. (3)~The evaluation compares
-against random, confidence, and impact-aware review at an \emph{identical}
-number of reviewed claims, isolating claim selection from review volume. (4)~An
-ablation attributes the effect to individual signals rather than to the pipeline
-as a whole. We are equally explicit about what the contributions are \emph{not}:
-the study is a controlled mechanism test whose assumptions overlap with the
-router, and Section~\ref{sec:threats} states the conditions a confirmatory
-human-subjects study must add.
-
-\section{Related Work and Comparative Positioning}
-\label{sec:related}
-We position the framework against five established families that also decide
-when a machine should not act alone. Table~\ref{tab:related} contrasts them
-along the axes that govern LLM-based information analysis.
-
-\textbf{Confidence-threshold HITL} routes low-confidence items to a reviewer
-\cite{klippa2025hitl}. It is simple and widely deployed, but assumes a
-calibrated scalar confidence and a uniform error cost---assumptions that LLM
-outputs routinely violate. Our router subsumes it as the special case in which
-only the confidence term is active and the action set is $\{$auto, validate$\}$.
-
-\textbf{Selective prediction} learns a reject option to trade coverage for
-accuracy~\cite{geifman2017selective}. It optimizes an accuracy--coverage
-frontier but treats every rejected instance identically and offers a single
-fallback action. We retain its coverage discipline (Section~\ref{sec:coverage})
-while making both the risk signal and the fallback action heterogeneous.
-
-\textbf{Learning-to-defer} trains a policy that defers to an expert, accounting
-for the expert's own error~\cite{mozannar2020consistent}. It is the closest in
-spirit, but assumes one expert and one deferral action per instance. We
-generalize deferral into five differentiated human roles selected by expected
-loss.
-
-\textbf{Cost-sensitive learning} weights errors by a cost
-matrix~\cite{elkan2001foundations}. We adopt its consequence-weighting logic but
-apply it at the claim level and keep consequence \emph{separate} from evidence
-weakness, rather than folding both into one threshold.
-
-\textbf{Active-learning HITL} selects informative items for
-labeling~\cite{xia2025active}; it optimizes long-run model improvement, whereas
-our routing optimizes per-decision residual risk under a review budget. The two
-are complementary: correction memory (Section~\ref{sec:memory}) is where
-routed reviews feed back into learning.
-
-The distinguishing strength, confirmed empirically in Section~\ref{sec:eval},
-is that each single-signal baseline optimizes only one axis---confidence review
-minimizes unweighted error, impact-aware review minimizes high-consequence
-error---while the composed policy is close to the best of both at the same
-review cost.
-
-\begin{table}[t]
-\caption{Comparative positioning against related oversight families}
-\label{tab:related}
-\centering
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{p{2.5cm}ccccc}
-\toprule
-\textbf{Capability} & \textbf{Conf.} & \textbf{Sel.} & \textbf{L2D} &
-\textbf{Cost} & \textbf{Ours} \\
- & \cite{klippa2025hitl} & \cite{geifman2017selective} &
- \cite{mozannar2020consistent} & \cite{elkan2001foundations} & \\
-\midrule
-Claim-level unit        & --- & --- & --- & --- & \checkmark \\
-Heterogeneous actions   & --- & --- & --- & --- & \checkmark \\
-Evidence $\neq$ impact  & --- & --- & --- & partial & \checkmark \\
-Consequence-weighted    & --- & --- & \checkmark & \checkmark & \checkmark \\
-Budget-matched routing  & partial & \checkmark & partial & --- & \checkmark \\
-Correction lifecycle    & partial & --- & --- & --- & \checkmark \\
-\bottomrule
-\end{tabular}}
-\end{table}
+implementation with unit tests and fixed seeds, so every number in
+Section~\ref{sec:study} reproduces exactly from the released
+scripts. (3)~The evaluation compares against random, confidence, and
+impact-aware review at an \emph{identical} number of reviewed claims, isolating
+claim selection from review volume, and reports paired confidence intervals
+rather than overlapping marginal ones. (4)~A signal ablation attributes the
+effect to individual signals rather than to the pipeline as a whole. (5)~Two
+perturbation studies test the assumptions that most favor the mechanism. We are
+equally explicit about what the contributions are \emph{not}: the study is a
+controlled mechanism test whose signal assumptions overlap with the router, and
+Section~\ref{sec:threats} states the conditions a confirmatory human-subjects
+study must add.
 
 \section{Proposed Risk-Adaptive HITL Framework}
 \subsection{Architecture Overview}
-Fig.~\ref{fig:framework} shows the proposed architecture. The LLM first performs evidence-grounded analysis. A risk estimator then combines model uncertainty, retrieval coverage, claim-level entailment, rule violations, input novelty, and potential impact. A policy router selects either autonomous completion or one of five human intervention modes. Human corrections are stored in a structured correction memory and used to improve prompts, routing rules, retrieval, schemas, and fine-tuning data.
+Fig.~\ref{fig:framework} shows the proposed architecture. The LLM first performs
+evidence-grounded analysis. A risk estimator then combines model uncertainty,
+retrieval coverage, claim-level entailment, rule violations, input novelty, and
+potential impact. A policy router selects either autonomous completion or one of
+five human intervention modes. Human corrections are stored in a structured
+correction memory and used to improve prompts, routing rules, retrieval,
+schemas, and fine-tuning data.
 
 \begin{figure*}[t]
 \centering
-\begin{tikzpicture}[node distance=8mm and 12mm, every node/.style={font=\small},
-box/.style={draw, rounded corners, align=center, minimum height=9mm, minimum width=25mm},
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[node distance=7mm and 9mm, every node/.style={font=\small},
+box/.style={draw, rounded corners, align=center, minimum height=9mm, minimum width=24mm},
 arrow/.style={-{Latex[length=2mm]}, thick}]
 \node[box] (input) {Documents, Queries,\\and Task Context};
 \node[box, right=of input] (llm) {Evidence-Grounded\\LLM Analysis};
 \node[box, right=of llm] (risk) {Claim-Level\\Risk Estimator};
 \node[box, right=of risk] (router) {Expected-Loss\\Policy Router};
-\node[box, above right=7mm and 12mm of router] (auto) {Autonomous\\Completion};
-\node[box, below right=7mm and 12mm of router] (human) {Human Intervention\\Label / Validate / Compare\\Adjudicate / Govern};
-\node[box, right=20mm of router] (output) {Auditable Output\\with Provenance};
+\node[box, above right=6mm and 9mm of router] (auto) {Autonomous\\Completion};
+\node[box, below right=6mm and 9mm of router] (human) {Human Intervention\\Label / Validate / Compare\\Adjudicate / Govern};
+\node[box, right=16mm of router] (output) {Auditable Output\\with Provenance};
 \node[box, below=13mm of risk] (memory) {Correction Memory and\\Continuous Policy Adaptation};
 
 \draw[arrow] (input) -- (llm);
@@ -239,184 +387,232 @@ arrow/.style={-{Latex[length=2mm]}, thick}]
 \draw[arrow] (human) |- (memory);
 \draw[arrow] (memory) -| (llm);
 \draw[arrow] (memory) -- (risk);
-\end{tikzpicture}
-\caption{Risk-adaptive HITL for LLM-based information analysis. Human participation is selected by expected loss and intervention purpose rather than confidence alone.}
+\end{tikzpicture}}
+\caption{Risk-adaptive HITL for LLM-based information analysis: human
+participation is selected by expected loss and intervention purpose rather than
+by confidence alone.}
 \label{fig:framework}
 \end{figure*}
 
 \subsection{Five Human Intervention Modes}
-\textbf{Label:} A human creates or repairs training examples, schemas, entity boundaries, or relevance judgments. This mode is most useful early in deployment or under domain drift.
+\textbf{Label:} A human creates or repairs training examples, schemas, entity
+boundaries, or relevance judgments. This mode is most useful early in deployment
+or under domain drift.
 
-\textbf{Validate:} A reviewer accepts, rejects, or edits a model output. This is appropriate when the output format is well defined and the main objective is quality control.
+\textbf{Validate:} A reviewer accepts, rejects, or edits a model output. This is
+appropriate when the output format is well defined and the main objective is
+quality control.
 
-\textbf{Compare:} A human chooses among multiple model outputs, evidence sets, or interpretations. Pairwise comparison can be cognitively easier than generating an answer from scratch.
+\textbf{Compare:} A human chooses among multiple model outputs, evidence sets,
+or interpretations. Pairwise comparison can be cognitively easier than
+generating an answer from scratch.
 
-\textbf{Adjudicate:} A domain expert resolves conflicts among models, sources, rules, or prior reviewers. This mode is required when disagreement itself indicates substantive ambiguity.
+\textbf{Adjudicate:} A domain expert resolves conflicts among models, sources,
+rules, or prior reviewers. This mode is required when disagreement itself
+indicates substantive ambiguity.
 
-\textbf{Govern:} A responsible owner defines policies, prohibited uses, review coverage, escalation rules, and accountability boundaries. Governance operates at the workflow level rather than on individual samples.
+\textbf{Govern:} A responsible owner defines policies, prohibited uses, review
+coverage, escalation rules, and accountability boundaries. Governance operates at
+the workflow level rather than on individual samples.
 
-These modes separate operational review from strategic control. They also make it possible to route a case to the least costly intervention that can adequately reduce risk.
+These modes separate operational review from strategic control, and they make it
+possible to route a case to the least costly intervention that can adequately
+reduce risk.
 
 \subsection{Claim-Level Selective Verification}
-Rather than reviewing an entire generated report, the system decomposes output $y$ into claims $\{q_i\}_{i=1}^{n}$. For each claim, it estimates support from retrieved evidence, consistency with structured data, and consequence of error. A claim-level review priority can be defined as
+Rather than reviewing an entire generated report, the system decomposes output
+$y$ into claims $\{q_i\}_{i=1}^{n}$. For each claim it estimates support from
+retrieved evidence, consistency with structured data, and consequence of error.
+A claim-level review priority can be defined as
 \begin{equation}
  s_i=\alpha(1-\text{support}_i)+\beta\,\text{impact}_i+\gamma\,\text{novelty}_i+\delta\,\text{disagreement}_i.
 \end{equation}
-Only claims with $s_i$ above a dynamic threshold are highlighted for human inspection. This reduces reviewer load and directs attention to the portions most likely to affect decision quality.
+Only claims with $s_i$ above a dynamic threshold are highlighted for human
+inspection. This reduces reviewer load and directs attention to the portions most
+likely to affect decision quality. Because a linear priority collapses the
+signal trade-off into fixed weights, the implemented router instead evaluates the
+loss of each action directly, as described next.
 
 \subsection{Executable Routing Procedure}
 For each claim, the reference implementation estimates an error probability
 $\hat p_i$ from pre-decision signals and assigns consequence $w_i$. For action
-$a$, a suitability-adjusted correction rate $\rho_{ia}$ estimates how much
-that intervention reduces error. The implemented score is
+$a$, a suitability-adjusted correction rate $\rho_{ia}$ estimates how much that
+intervention reduces error. The implemented score is
 \begin{equation}
  J(i,a)=\hat p_i w_i(1-\rho_{ia})
        +\lambda_h C_h(a)+\lambda_t C_t(a).
 \end{equation}
-The router selects the minimum-score action independently, while a binary
-search over $\lambda_h$ meets a target review count. Mandatory governance rules
-can override this choice. This decomposition makes assumptions inspectable:
-$\hat p_i$, $w_i$, $\rho_{ia}$, and costs must be calibrated or elicited on a
-deployment-specific validation set.
+The router selects the minimum-score action independently, while a binary search
+over $\lambda_h$ meets a target review count. Mandatory governance rules can
+override this choice. The decomposition makes the assumptions inspectable:
+$\hat p_i$, $w_i$, $\rho_{ia}$, and the costs must be calibrated or elicited on a
+deployment-specific validation set, and Section~\ref{sec:robust} reports what
+happens when they are not.
 
 \subsection{Evidence-Grounded Interfaces}
-A reviewer should not receive only the generated answer. The interface should present: (1) the exact claim under review, (2) supporting and contradicting passages, (3) source metadata, (4) model rationale in a non-authoritative form, (5) uncertainty and risk indicators, and (6) allowed corrective actions. Evidence-first review reduces the temptation to accept fluent output without verification.
+A reviewer should not receive only the generated answer. The interface should
+present: (1)~the exact claim under review, (2)~supporting and contradicting
+passages, (3)~source metadata, (4)~model rationale in a non-authoritative form,
+(5)~uncertainty and risk indicators, and (6)~allowed corrective actions.
+Evidence-first review reduces the temptation to accept fluent output without
+verification, a failure mode documented both as automation
+bias~\cite{skitka2000accountability} and as overreliance that persists even when
+explanations are shown~\cite{bansal2021whole,bucinca2021trust}.
 
 \subsection{Correction Memory}
 \label{sec:memory}
-Human feedback should be stored as structured events rather than free-form comments alone. A correction record may contain the input type, output claim, evidence, error category, corrected value, reviewer role, confidence, and final disposition. The memory supports four adaptation paths:
+Human feedback should be stored as structured events rather than free-form
+comments alone. A correction record may contain the input type, output claim,
+evidence, error category, corrected value, reviewer role, confidence, and final
+disposition. The memory supports four adaptation paths:
 \begin{enumerate}
-    \item prompt and schema refinement,
-    \item retrieval and evidence-ranking updates,
-    \item routing-policy calibration,
-    \item construction of curated training or evaluation data.
+\item prompt and schema refinement,
+\item retrieval and evidence-ranking updates,
+\item routing-policy calibration,
+\item construction of curated training or evaluation data.
 \end{enumerate}
-
-Not every correction should be used for model training. Low-agreement or policy-sensitive cases may be retained as governance precedents instead.
+Not every correction should be used for model training. Low-agreement or
+policy-sensitive cases may be retained as governance precedents instead.
 
 \section{Design Requirements}
-Table~\ref{tab:req} summarizes requirements for a dependable implementation.
+Table~\ref{tab:req} summarizes requirements for a dependable implementation. They
+are stated as testable properties because each one corresponds to a measurement
+that a confirmatory study can report.
 
 \begin{table}[t]
 \caption{Design Requirements for Risk-Adaptive HITL}
 \label{tab:req}
 \centering
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{p{2.2cm}p{5.4cm}}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{p{2.1cm}p{5.5cm}}
 \toprule
-\textbf{Requirement} & \textbf{Operational Meaning} \\
+\textbf{Requirement} & \textbf{Operational meaning and test} \\
 \midrule
-Calibration & Risk scores should predict observed error and expected loss. \\
-Granularity & Review should operate at document, field, claim, or decision level as needed. \\
-Traceability & Every accepted claim should be linked to sources, tools, and reviewer actions. \\
-Role separation & Routine validation, expert adjudication, and governance should be distinguishable. \\
-Privacy & Sensitive data should remain within approved review boundaries. \\
-Queue control & Review capacity, urgency, and service-level objectives should influence routing. \\
-Learning safety & Corrections should be quality-checked before updating prompts or training data. \\
-Auditability & The system should preserve immutable records of model and human decisions. \\
+Calibration & Risk scores should predict observed error and expected loss; report
+expected calibration error and reliability curves. \\
+Granularity & Review should operate at document, field, claim, or decision level as
+the task requires; report review time per level. \\
+Traceability & Every accepted claim should be linked to sources, tools, and
+reviewer actions. \\
+Role separation & Routine validation, expert adjudication, and governance should be
+distinguishable in both interface and audit log. \\
+Privacy & Sensitive data should remain within approved review boundaries,
+including any external reviewer pool. \\
+Queue control & Review capacity, urgency, and service-level objectives should
+influence routing, not only per-claim risk. \\
+Learning safety & Corrections should be quality-checked before they update prompts,
+routing rules, or training data. \\
+Auditability & The system should preserve immutable records of model and human
+decisions. \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table}
 
 \section{Evaluation Methodology}
 \label{sec:eval}
-A meaningful evaluation must compare not only model accuracy but the performance of the full human--AI system. We recommend six baselines:
+A meaningful evaluation must compare not only model accuracy but the performance
+of the full human--AI system. We recommend six baselines:
 \begin{enumerate}
-    \item manual analysis,
-    \item full LLM automation,
-    \item random-review HITL (a budget-matched lower bound on selection),
-    \item confidence-threshold HITL,
-    \item impact-aware HITL (review the highest-consequence claims),
-    \item the proposed risk-adaptive HITL.
+\item manual analysis,
+\item full LLM automation,
+\item random-review HITL (a budget-matched lower bound on selection),
+\item confidence-threshold HITL,
+\item impact-aware HITL (review the highest-consequence claims),
+\item the proposed risk-adaptive HITL.
 \end{enumerate}
 Random and impact-aware review are essential controls: the former shows what a
 fixed review budget buys with no selection signal, and the latter isolates
 consequence weighting from the composite risk vector.
 
 \subsection{Tasks and Data}
-The framework should be tested across information-analysis tasks with different risk profiles: document field extraction, entity and relation extraction, multi-document summarization, policy compliance analysis, and evidence-based question answering. Each benchmark should include common cases, long-tail cases, contradictory evidence, incomplete evidence, adversarially misleading text, and distribution shifts.
+The framework should be tested across information-analysis tasks with different
+risk profiles: document field extraction, entity and relation extraction,
+multi-document summarization, policy compliance analysis, and evidence-based
+question answering. Each benchmark should include common cases, long-tail cases,
+contradictory evidence, incomplete evidence, adversarially misleading text, and
+distribution shifts.
 
 \subsection{Metrics}
-System quality should include task-specific precision, recall, F1, exact match, factual consistency, citation correctness, and omission rate. Human-effort metrics should include review time, number of inspected claims, edit distance, escalation rate, and cognitive workload. Operational metrics should include latency, cost per item, queue length, and service-level violations.
+System quality should include task-specific precision, recall, F1, exact match,
+factual consistency, citation correctness, and omission rate. Human-effort
+metrics should include review time, number of inspected claims, edit distance,
+escalation rate, and cognitive workload. Operational metrics should include
+latency, cost per item, queue length, and service-level violations.
 
-Calibration can be measured using expected calibration error and risk--coverage curves. Let $R(c)$ be residual risk when the system autonomously processes a coverage fraction $c$. A strong selective system should reduce $R(c)$ more quickly than confidence-only routing as coverage decreases.
+Calibration should be measured with expected calibration error and
+risk--coverage curves. Let $R(c)$ be residual risk when the system autonomously
+processes a coverage fraction $c$. A strong selective system should reduce $R(c)$
+faster than confidence-only routing as coverage decreases.
 
-For reviewer reliability, inter-rater agreement should be measured separately for validation and adjudication tasks. Reviewer disagreement is not always noise; it can indicate ambiguous policies, insufficient evidence, or underspecified schemas.
+For reviewer reliability, inter-rater agreement should be measured separately for
+validation and adjudication tasks. Reviewer disagreement is not always noise; it
+can indicate ambiguous policies, insufficient evidence, or underspecified
+schemas.
 
 \subsection{Research Questions}
-The following research questions guide empirical validation:
 \begin{itemize}
-    \item \textbf{RQ1:} Does risk-adaptive routing reduce residual error at equal human effort?
-    \item \textbf{RQ2:} Does claim-level review reduce review time without increasing omissions?
-    \item \textbf{RQ3:} Which intervention mode yields the highest value for each error type?
-    \item \textbf{RQ4:} How robust is the policy under domain and temporal drift?
-    \item \textbf{RQ5:} Does correction memory reduce repeated errors without amplifying reviewer bias?
+\item \textbf{RQ1:} Does risk-adaptive routing reduce residual error at equal
+human effort?
+\item \textbf{RQ2:} Does claim-level review reduce review time without increasing
+omissions?
+\item \textbf{RQ3:} Which intervention mode yields the highest value for each
+error type?
+\item \textbf{RQ4:} How robust is the policy under domain drift, signal
+degradation, and misspecified cost or correction parameters?
+\item \textbf{RQ5:} Does correction memory reduce repeated errors without
+amplifying reviewer bias?
 \end{itemize}
 
-\subsection{Ablation Studies}
-\label{sec:ablation}
-Ablations should remove evidence support, impact estimation, disagreement signals, correction memory, and role-aware routing one at a time. This reveals whether gains result from better risk estimation, more efficient interfaces, or continuous adaptation. A queue-capacity ablation should also test performance under constrained reviewer availability.
+\subsection{Ablation Design}
+Ablations should remove evidence support, impact estimation, disagreement
+signals, correction memory, and role-aware routing one at a time. This reveals
+whether gains result from better risk estimation, more efficient interfaces, or
+continuous adaptation. A queue-capacity ablation should also test performance
+under constrained reviewer availability. The signal-ablation portion is reported
+here directly from the reference implementation; the interface and queue
+ablations require participants.
 
-We report the signal-ablation portion directly from the reference
-implementation. Holding the review budget fixed at 20\% and re-tuning the
-multiplier for each variant, we zero one routing signal at a time.
-Table~\ref{tab:ablation} shows that the signals contribute to different
-objectives. Removing the evidence term inflates residual loss the most (.116
-$\rightarrow$ .120), because evidence weakness is the strongest predictor of an
-actual error. Removing the impact/consequence term barely moves residual loss
-but inflates high-impact error by 68\% (.015 $\rightarrow$ .025), confirming
-that consequence weighting---not confidence---is what protects the costly tail.
-Novelty and disagreement contribute smaller, complementary reductions. No single
-signal explains the full-model behavior, which is the intended evidence that the
-gains come from composing the risk vector rather than from any one dimension.
+\section{Controlled Mechanism Study}
+\label{sec:study}
+\subsection{Implementation and Protocol}
+We accompany the framework with a synthetic mechanism test in \texttt{code/}.
+Each generated claim carries confidence, evidence support, impact, novelty,
+disagreement, policy sensitivity, and a hidden Bernoulli error outcome; the
+generator intentionally lets fluent unsupported errors keep high confidence, and
+it makes the error probability an increasing function of evidence weakness,
+novelty, disagreement, and policy sensitivity. We compare full automation
+against four budget-matched routed policies: random review,
+lowest-confidence-first validation, impact-aware review, and the proposed router.
+All four routed methods review exactly the same number of claims (a 20\% target),
+so differences reflect \emph{which} claims are reviewed. Results are means over
+30 independent seeds with 1{,}000 claims per seed; correction outcomes are
+sampled using action-specific rates.
 
-\begin{table}[t]
-\caption{Signal ablation at matched 20\% review (in-distribution)}
-\label{tab:ablation}
-\centering
-\begin{tabular}{lcc}
-\toprule
-\textbf{Router variant} & \textbf{Residual loss} & \textbf{High-impact error} \\
-\midrule
-Full risk vector      & \textbf{.116}$\pm$.008 & \textbf{.015}$\pm$.004 \\
-$-$ evidence          & .120$\pm$.008 & .015$\pm$.004 \\
-$-$ novelty           & .117$\pm$.008 & .015$\pm$.004 \\
-$-$ disagreement      & .118$\pm$.008 & .015$\pm$.004 \\
-$-$ impact/consequence & .119$\pm$.007 & .025$\pm$.005 \\
-\bottomrule
-\end{tabular}
-\end{table}
+Three measures are reported throughout. \emph{Residual loss} is the mean error
+consequence that survives review, where an unreviewed or imperfectly corrected
+error contributes its impact-weighted cost; \emph{high-impact error} is the
+fraction of claims that both carry impact $\geq 0.7$ and remain wrong after
+routing; the unweighted \emph{error rate} counts any surviving error equally. All
+$\pm$ values are sample standard deviations across seeds. Every table in this
+section regenerates from the released scripts---primary comparison, distribution
+shift, coverage sweep, signal ablation, signal-noise and correction-rate
+perturbations, error analysis, and paired significance---and 19 unit tests cover
+the router, the baselines, the calibration metric, and the perturbation helper.
+The protocol directly addresses RQ1 and RQ3, and---through the shift, coverage,
+perturbation, and error analyses---RQ4; RQ2 and RQ5 require participants.
 
-\subsection{Controlled Reference Experiment}
-We accompany the framework with a synthetic mechanism test in
-\texttt{code/}. Each generated claim contains confidence, evidence support,
-impact, novelty, disagreement, policy sensitivity, and a hidden Bernoulli error
-outcome. The generator intentionally permits fluent unsupported errors to have
-high confidence. We compare full automation against four budget-matched routed
-policies: random review, lowest-confidence-first validation, impact-aware
-review, and the proposed router. All four routed methods review exactly the
-same number of claims (a 20\% target), so differences reflect \emph{which}
-claims are reviewed. Results are means over 30 independent seeds with 1,000
-claims per seed; correction outcomes are sampled using action-specific rates.
+\subsection{Primary Result: A Pareto Pattern, Not a Sweep}
 Table~\ref{tab:synthetic} reports the pre-specified primary measures for the
 default population, and Table~\ref{tab:shift} repeats them under a novelty
-distribution shift. \emph{Residual loss} is the mean error consequence that
-survives review (an unreviewed or imperfectly corrected error contributes its
-impact-weighted cost), and \emph{high-impact error} is the fraction of claims
-that both carry impact $\geq 0.7$ and remain wrong after routing; the unweighted
-\emph{error rate} counts any surviving error equally. All $\pm$ values are sample
-standard deviations across the 30 seeds. Because each mean aggregates 30 seeds,
-its standard error is about one-fifth of the tabulated standard deviation, so the
-residual-loss ordering across methods exceeds sampling noise. The simulation
-directly addresses RQ1 (residual error at equal effort) and RQ3 (which
-intervention fits which error type), and---through Table~\ref{tab:shift}---probes
-RQ4 (robustness under drift); RQ2 and RQ5 require the human study of
-Section~\ref{sec:threats}.
+distribution shift.
 
 \begin{table}[t]
-\caption{Controlled simulation at matched 20\% review rate (in-distribution)}
+\caption{Controlled simulation at matched 20\% review (in-distribution)}
 \label{tab:synthetic}
 \centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lccc}
 \toprule
 \textbf{Method} & \textbf{Error rate} & \textbf{Residual loss} &
@@ -424,34 +620,72 @@ Section~\ref{sec:threats}.
 \midrule
 Automation      & .262$\pm$.012 & .167$\pm$.007 & .036$\pm$.005 \\
 Random HITL     & .223$\pm$.013 & .143$\pm$.008 & .031$\pm$.004 \\
-Confidence HITL & .188$\pm$.013 & .121$\pm$.008 & .027$\pm$.004 \\
+Confidence HITL & \textbf{.188}$\pm$.013 & .121$\pm$.008 & .027$\pm$.004 \\
 Impact HITL     & .220$\pm$.013 & .130$\pm$.007 & \textbf{.013}$\pm$.004 \\
 Risk-adaptive   & .200$\pm$.013 & \textbf{.116}$\pm$.008 & .015$\pm$.004 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-The result the framework predicts is a Pareto one, not a clean sweep. Each
-single-signal baseline wins exactly one axis: confidence review obtains the
+Each single-signal baseline wins exactly one axis: confidence review obtains the
 lowest unweighted error (.188), and impact-aware review obtains the fewest
 high-impact errors (.013). Neither controls the other axis---confidence review
-leaves 98\% more high-impact errors than impact review, and impact review
-carries 12\% more residual loss than the adaptive policy. The composed router is
-close to the best of both simultaneously: it attains the \emph{lowest} residual
-loss overall (.116, a 3.6\% reduction versus confidence HITL) while holding
-high-impact error to .015, within one standard deviation of the impact-only
+leaves 98\% more high-impact errors than impact review, and impact review carries
+11.5\% more residual loss than the adaptive policy. The composed router is close
+to the best of both simultaneously: it attains the \emph{lowest} residual loss
+overall (.116, a 3.6\% reduction versus confidence HITL) while holding
+high-impact error to .015, statistically indistinguishable from the impact-only
 specialist. Relative to confidence HITL it removes 44.7\% of high-impact errors
 at the same review count. Random review, which spends the identical budget with
-no signal, trails every informed policy---evidence that the gains come from
-claim selection, not review volume. The adaptive mean human-cost unit is .206
-versus .200 because some claims receive comparison rather than simple
-validation. All generated summary CSVs, seeds, parameters, and unit tests are
-included for exact reproduction.
+no signal, trails every informed policy---evidence that the gains come from claim
+selection, not review volume. The adaptive mean human-cost unit is .206 versus
+.200 because some claims receive comparison rather than simple validation.
 
+\subsection{Paired Effect Sizes}
+Overlapping marginal standard deviations can hide a consistent per-seed
+advantage, so Table~\ref{tab:paired} reports the mean \emph{paired} difference
+between the router and each baseline on the same claim populations, with
+two-sided 95\% confidence intervals ($t$ distribution, 29 degrees of freedom).
+The residual-loss and high-impact advantages over confidence routing are
+established with intervals that exclude zero. The advantage over the impact-only
+specialist on high-impact error is not: its interval includes zero, so the honest
+statement is that the router matches the specialist on that axis rather than
+beating it. The router is also \emph{worse} than confidence review on unweighted
+error by a small but reliable margin, which is the price of protecting the costly
+tail.
+
+\begin{table}[t]
+\caption{Paired differences across 30 seeds (router minus baseline)}
+\label{tab:paired}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llccc}
+\toprule
+\textbf{Baseline} & \textbf{Metric} & \textbf{Mean diff.} & \textbf{95\% CI} & \textbf{Rel.} \\
+\midrule
+\multirow{2}{*}{Confidence} & Residual loss & $-.0043$ & \mbox{$[-.0068,-.0018]$} & $-3.6\%$ \\
+ & High-impact err. & $-.0119$ & \mbox{$[-.0136,-.0102]$} & $-44.7\%$ \\
+ & Error rate & $+.0118$ & \mbox{$[+.0085,+.0152]$} & $+6.3\%$ \\
+\midrule
+\multirow{2}{*}{Impact} & Residual loss & $-.0134$ & \mbox{$[-.0152,-.0116]$} & $-10.3\%$ \\
+ & High-impact err. & $+.0013$ & \mbox{$[-.0004,+.0030]$} & $+9.4\%$ \\
+ & Error rate & $-.0202$ & \mbox{$[-.0225,-.0178]$} & $-9.2\%$ \\
+\midrule
+\multirow{2}{*}{Random} & Residual loss & $-.0263$ & \mbox{$[-.0284,-.0242]$} & $-18.4\%$ \\
+ & High-impact err. & $-.0168$ & \mbox{$[-.0185,-.0150]$} & $-53.3\%$ \\
+ & Error rate & $-.0228$ & \mbox{$[-.0254,-.0202]$} & $-10.2\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Distribution Shift}
 \begin{table}[t]
 \caption{Same protocol under a novelty distribution shift}
 \label{tab:shift}
 \centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lccc}
 \toprule
 \textbf{Method} & \textbf{Error rate} & \textbf{Residual loss} &
@@ -468,7 +702,7 @@ Risk-adaptive   & .314$\pm$.013 & \textbf{.182}$\pm$.009 & .023$\pm$.005 \\
 
 Under shift (Table~\ref{tab:shift}) the ordering is preserved: the adaptive
 policy again attains the lowest residual loss (.182) and cuts high-impact error
-roughly in half relative to confidence HITL (.023 vs .044), while confidence
+roughly in half relative to confidence HITL (.023 versus .044), while confidence
 review retains a small edge on unweighted error. The gap between adaptive and
 confidence routing on residual loss widens from 3.6\% in-distribution to 7.4\%
 under shift, consistent with the expectation that consequence-aware routing
@@ -477,8 +711,8 @@ matters more when errors become more frequent.
 \subsection{Risk--Coverage Behavior}
 \label{sec:coverage}
 The matched-budget comparison fixes coverage at 20\%; the risk--coverage sweep
-varies it. For each review budget from 5\% to 50\% we re-tune the router,
-match every baseline to its reviewed count, and record residual loss.
+varies it. For each review budget from 5\% to 50\% we re-tune the router, match
+every baseline to its reviewed count, and record residual loss.
 Table~\ref{tab:coverage} reports the resulting curves. The risk-adaptive policy
 attains the lowest residual loss at \emph{every} operating point, and its
 advantage over confidence routing is stable across the range (roughly 3--5\%
@@ -486,13 +720,13 @@ relative), so the benefit is not an artifact of the chosen budget. Random review
 sits well above all informed policies at every coverage, and impact-aware review
 trails on residual loss despite its strong high-impact performance---the same
 Pareto pattern seen at the single 20\% point, now traced along the whole curve.
-A confirmatory study should compute the equivalent risk--coverage curves on
-naturally occurring errors and compare the areas under them.
 
 \begin{table}[t]
 \caption{Residual loss across review coverage (in-distribution)}
 \label{tab:coverage}
 \centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
 \begin{tabular}{lcccc}
 \toprule
 \textbf{Coverage} & \textbf{Random} & \textbf{Confidence} & \textbf{Impact} &
@@ -507,71 +741,283 @@ naturally occurring errors and compare the areas under them.
 \end{tabular}
 \end{table}
 
-\subsection{Threats to Validity}
+\subsection{Signal Ablation}
+\paragraph{Ablation at matched budget}
+Holding the review budget fixed at 20\% and re-tuning the multiplier for each
+variant, we zero one routing signal at a time. Table~\ref{tab:ablation} shows
+that the signals contribute to different objectives. Removing the evidence term
+inflates residual loss the most (.116$\rightarrow$.120), because evidence
+weakness is the strongest predictor of an actual error. Removing the
+impact/consequence term barely moves residual loss but inflates high-impact error
+by 68\% (.015$\rightarrow$.025), confirming that consequence weighting---not
+confidence---is what protects the costly tail. Novelty and disagreement
+contribute smaller, complementary reductions. No single signal explains the
+full-model behavior, which is the intended evidence that the gains come from
+composing the risk vector rather than from any one dimension.
+
+\begin{table}[t]
+\caption{Signal ablation at matched 20\% review (in-distribution)}
+\label{tab:ablation}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Router variant} & \textbf{Residual loss} & \textbf{High-impact error} \\
+\midrule
+Full risk vector        & \textbf{.116}$\pm$.008 & \textbf{.015}$\pm$.004 \\
+$-$ evidence            & .120$\pm$.008 & .015$\pm$.004 \\
+$-$ novelty             & .117$\pm$.008 & .015$\pm$.004 \\
+$-$ disagreement        & .118$\pm$.008 & .015$\pm$.004 \\
+$-$ impact/consequence  & .119$\pm$.007 & .025$\pm$.005 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Robustness to Noisy Signals and Misspecified Correction Rates}
+\label{sec:robust}
+The primary protocol is an idealization in two respects that flatter the
+mechanism: the router observes every signal exactly, and each intervention is as
+corrective as the router assumes. Both are relaxed here, 30 seeds per condition.
+
+\emph{Signal noise.} Additive Gaussian noise of scale $\sigma$ is applied to
+every router-visible signal (confidence, support, impact, novelty, disagreement)
+and clipped to $[0,1]$. All policies see the same perturbed vector, so the
+comparison stays matched on information; routing uses the perturbed signals while
+the loss is scored on the unperturbed truth.
+
+\emph{Misspecified correction rates.} Every stipulated correction rate is scaled
+by $k$ at evaluation time while the router keeps planning with the nominal rate,
+which is what happens when reviewers correct less than the deployment assumed.
+
+\begin{table}[t]
+\caption{Robustness: signal noise (top) and correction-rate misspecification
+(bottom). Residual loss / high-impact error, means over 30 seeds.}
+\label{tab:robust}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{\textbf{Residual loss}} & \multicolumn{3}{c}{\textbf{High-impact error}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+\textbf{Condition} & \textbf{Conf.} & \textbf{Impact} & \textbf{Adapt.} &
+\textbf{Conf.} & \textbf{Impact} & \textbf{Adapt.} \\
+\midrule
+$\sigma=0.00$ & .121 & .130 & \textbf{.116} & .027 & \textbf{.013} & .015 \\
+$\sigma=0.05$ & .123 & .129 & \textbf{.117} & .027 & \textbf{.015} & .015 \\
+$\sigma=0.10$ & .128 & .130 & \textbf{.118} & .028 & .017 & \textbf{.016} \\
+$\sigma=0.15$ & .131 & .131 & \textbf{.121} & .029 & .019 & \textbf{.018} \\
+$\sigma=0.20$ & .133 & .132 & \textbf{.123} & .029 & .020 & .020 \\
+$\sigma=0.30$ & .136 & .134 & \textbf{.128} & .030 & .022 & .022 \\
+\midrule
+$k=1.0$ & .121 & .130 & \textbf{.116} & .027 & \textbf{.013} & .015 \\
+$k=0.8$ & .130 & .137 & \textbf{.126} & .029 & \textbf{.018} & .019 \\
+$k=0.6$ & .139 & .144 & \textbf{.136} & .031 & \textbf{.022} & .023 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two results in Table~\ref{tab:robust} matter for a deployment claim. First, the
+expected-loss advantage is robust: the router keeps the lowest residual loss at
+every noise level and every correction-rate scale, and its margin over confidence
+routing is stable at 4--6\% relative. Second, the \emph{high-consequence}
+advantage is conditional. It holds while signals are informative ($\sigma \leq
+0.15$) and while interventions are at least 80\% as corrective as stipulated; it
+disappears at $\sigma \geq 0.20$ and reverses slightly when correction rates fall
+to 60\% (.023 versus .022 for the impact-only specialist). The practical reading
+is that consequence-weighted claim selection is worth its extra human-cost unit
+only when the evidence and impact estimates that feed it can be trusted, and that
+when reviewers correct little, spending the budget on the costliest claims alone
+is at least as good.
+
+\subsection{Error Analysis: Where the Residual Risk Survives}
+\label{sec:errors}
+Aggregate loss figures say how much risk remains, not where it comes from. We
+therefore decompose residual loss into errors on claims that were never reviewed
+(a selection failure) and errors on claims that were reviewed but not fully
+corrected (a correction failure), and we add two efficiency measures: the
+\emph{catch rate} on high-impact errors, and \emph{review precision}, the share of
+reviewed claims that were actually wrong (Table~\ref{tab:errors}).
+
+\begin{table}[t]
+\caption{Error analysis at matched 20\% review (means over 30 seeds)}
+\label{tab:errors}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Policy} & \textbf{Catch rate,} & \textbf{Review} &
+\textbf{Loss from} & \textbf{Loss on} \\
+ & \textbf{high impact} & \textbf{precision} & \textbf{unreviewed} &
+ \textbf{high impact} \\
+\midrule
+Random HITL     & .192 & .263 & .935 & .200 \\
+Confidence HITL & .370 & \textbf{.507} & .850 & .202 \\
+Impact HITL     & \textbf{.892} & .292 & .885 & \textbf{.092} \\
+Risk-adaptive   & .808 & .420 & \textbf{.840} & .113 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three findings matter for design. First, the adaptive router catches 80.8\% of
+high-impact errors against 37.0\% for confidence review---more than twice as
+many---while still reviewing a higher share of wrong claims than random review
+and a lower share than confidence review (precision .420 versus .507). It buys
+coverage of the costly tail with per-review efficiency rather than with review
+volume. Impact-only review catches slightly more (89.2\%) but spends nearly a
+third of its budget on claims that were correct, which is the price of ignoring
+evidence weakness. Second, 84.0\% of the adaptive policy's residual loss comes
+from claims it never reviewed; failed corrections account for only 16.0\%. The
+binding constraint is therefore signal quality and coverage, not the corrective
+power of the review interface, which is why improving evidence and impact
+estimation has more leverage than polishing review screens. Third, the
+composition of the surviving loss differs from every other policy: 61.9\% of the
+adaptive policy's residual loss sits on low-impact claims, against 48.6\% for
+confidence review, so what it gives up is the kind of error that matters least.
+
+\subsection{Calibration of the Risk Estimate}
+An ablation and a perturbation study both point at the same quantity: the
+predicted error probability $\hat p_i$ that drives action choice. Measuring it
+directly, the transparent estimator of the reference implementation has an
+expected calibration error of .071 (10 bins), over-predicting error by about 4.4
+percentage points (.306 predicted versus .262 observed) at $\sigma=0$. The value
+is stable, in the range .059--.074, as noise grows from $\sigma=0$ to
+$\sigma=0.30$. Two implications follow. The estimator is a usable \emph{ranking}
+device, because the router only compares actions within a claim, where a shared
+level bias cancels; it is not a usable probability, so any interface that shows
+reviewers a numeric risk must recalibrate it on deployment data. This is
+consistent with the wider finding that neural confidence requires explicit
+calibration before it can be read as a
+probability~\cite{guo2017calibration}, and it is the reason
+Table~\ref{tab:req} lists calibration as a design requirement rather than an
+implementation detail.
+
+\section{Threats to Validity}
 \label{sec:threats}
-The simulation shares functional assumptions with the router and therefore
-tests implementation behavior, not external validity. Its action correction
-rates are stipulated, reviewer time is represented by cost units, signals are
-fully observed, and claims are treated independently. It cannot establish
-calibration on real LLMs, causal benefit of an interface, resistance to
-automation bias, or organizational feasibility. A confirmatory study must
-freeze the policy before evaluation, use held-out naturally occurring errors,
-measure actual reviewer time and disagreement, and report confidence intervals.
-It should carry the same random, confidence, and impact-aware baselines used
-here onto real data, because the simulated Pareto separation between them may
-not survive miscalibrated risk estimates or correlated claim errors.
+The simulation is a mechanism test, and its limits should be read together with
+the numbers above.
+
+\emph{Shared signal assumptions.} The most serious threat is that the
+error-generating process and the router use the same signal family: the
+generator makes the error probability increase with evidence weakness, novelty,
+disagreement, and policy sensitivity, and the router is built on estimates of
+exactly those quantities. The router is therefore tested under a favorable
+alignment between signal and truth. The noise and correction-rate perturbations
+in Section~\ref{sec:robust} weaken but do not remove this threat: they degrade
+the signals, they do not invert them. A real deployment can fail in the
+additional way the simulation cannot represent---a signal that points the wrong
+way---so the claim supported here is that the mechanism is implemented correctly
+and behaves as predicted under its own assumptions, not that it transfers.
+
+\emph{Stipulated parameters.} Action correction rates, human-cost units, and
+latency weights are stipulated rather than measured. Their absolute values set
+the level of every loss figure; the ordering across methods is what the study
+tests, and Section~\ref{sec:robust} shows which parts of that ordering are
+sensitive to the rates.
+
+\emph{No human participants.} The study cannot establish calibration on real
+LLM outputs, the causal benefit of an evidence-first interface, resistance to
+automation bias, reviewer fatigue and disagreement, or organizational
+feasibility. Reviewer time is represented by cost units, not seconds; claims are
+treated as independent, whereas real claims in one document are correlated and
+real reviewers see them in context.
+
+\emph{Confirmatory protocol.} A field study must freeze the policy before
+evaluation, use held-out naturally occurring errors, measure actual reviewer time
+and inter-rater agreement, report confidence intervals and equivalence tests, and
+carry the same random, confidence, and impact-aware baselines used here onto real
+data. It should also pre-register the analysis, because the simulated Pareto
+separation between baselines may not survive miscalibrated risk estimates or
+correlated claim errors.
 
 \section{Discussion}
 \subsection{Scalability}
-HITL is often criticized for limited scalability \cite{klippa2025hitl}. The proposed framework addresses this by minimizing unnecessary review, reducing review granularity, and matching intervention depth to risk. Scalability nevertheless remains bounded by expert availability. Therefore, the goal is not to eliminate human work but to allocate scarce expertise where it has the highest marginal value.
+HITL is often criticized for limited scalability~\cite{wu2022survey}. The
+proposed framework addresses this by minimizing unnecessary review, reducing
+review granularity, and matching intervention depth to risk. Scalability
+nevertheless remains bounded by expert availability. The goal is therefore not to
+eliminate human work but to allocate scarce expertise where it has the highest
+marginal value.
 
 \subsection{Automation Bias and Reviewer Fatigue}
-Human presence does not guarantee correctness. Reviewers may over-trust fluent model outputs, miss subtle unsupported claims, or become inconsistent under high workload. Interfaces should therefore emphasize evidence, hide nonessential model rhetoric, randomize quality-control samples, and monitor reviewer behavior. Periodic blind checks can detect rubber-stamping.
+Human presence does not guarantee correctness. Reviewers may over-trust fluent
+model outputs, miss subtle unsupported claims, or become inconsistent under
+workload~\cite{skitka2000accountability,lee2004trust}. Interfaces should
+therefore emphasize evidence, hide nonessential model rhetoric, randomize
+quality-control samples, and monitor reviewer behavior. Periodic blind checks can
+detect rubber-stamping, and cognitive-forcing designs that require the reviewer to
+commit before seeing the model answer reduce overreliance at the cost of
+throughput~\cite{bucinca2021trust}.
 
 \subsection{Feedback Quality and Bias}
-Human corrections can encode organizational conventions, individual preferences, or social bias. Continuous learning must preserve provenance and distinguish factual correction from subjective preference. High-impact policy updates should require multi-reviewer approval or governance review.
+Human corrections can encode organizational conventions, individual preferences,
+or social bias. Continuous learning must preserve provenance and distinguish
+factual correction from subjective preference. High-impact policy updates should
+require multi-reviewer approval or governance review, and corrections that become
+training data should be audited for the distribution of who corrected
+what~\cite{amershi2014power}.
 
 \subsection{Privacy and Deployment Boundaries}
-Externally managed HITL may offer elastic capacity, whereas self-managed review provides greater data control \cite{klippa2025hitl}. LLM-based information analysis often processes confidential source documents, so deployment decisions must account for data residency, access logging, model retention policies, and reviewer clearance. Hybrid designs may keep sensitive cases in-house while outsourcing low-risk normalization tasks.
+Review capacity can be elastic when it is externally managed, whereas self-managed
+review gives greater control over data. LLM-based information analysis often
+processes confidential source documents, so deployment decisions must account for
+data residency, access logging, model retention policies, and reviewer clearance.
+Hybrid designs may keep sensitive cases in-house while outsourcing low-risk
+normalization tasks.
+
+\subsection{What This Contributes to Human--Machine Systems Research}
+The field's central design question---who does which part of the work, at what
+level of authority---has usually been answered before deployment, per function.
+This paper makes the answer a statistical decision taken after generation, per
+claim, subject to a review budget, and recorded in a form that can be audited.
+That shift has three consequences the field can use. It provides a measurement
+protocol in which selection and correction effects are separated, so a null
+result on one axis does not hide a gain on the other. It provides a boundary
+result: composing claim-level signals is worth its extra human-cost unit only
+while the signals are informative and the interventions genuinely correct, which
+turns a design intuition into a testable condition. And it supplies a
+reproducible artifact, so disputes about the mechanism can be settled by
+rerunning it rather than by argument.
 
 \section{Research Agenda}
-Several directions deserve further study. First, calibrated risk estimators should combine semantic uncertainty, evidence entailment, retrieval sufficiency, and downstream impact. Second, active learning can be integrated with routing so that reviewed cases improve both the task model and the review policy; recent surveys show a rapidly growing design space for LLM-based active learning \cite{xia2025active}. Third, human expertise should be modeled explicitly, enabling skill-based assignment and dynamic escalation. Fourth, organizations need standardized audit schemas for human--LLM decisions. Finally, longitudinal studies should examine whether HITL systems genuinely reduce human burden or merely shift it from routine processing to exception management and governance.
+Several directions deserve further study. First, calibrated risk estimators
+should combine semantic uncertainty, evidence entailment, retrieval sufficiency,
+and downstream impact~\cite{farquhar2024detecting,guo2017calibration}. Second,
+active learning can be integrated with routing so that reviewed cases improve
+both the task model and the review policy~\cite{xia2025active}. Third, human
+expertise should be modeled explicitly, enabling skill-based assignment and
+dynamic escalation. Fourth, organizations need standardized audit schemas for
+human--LLM decisions, consistent with documented human--AI interaction
+guidelines on correction, feedback, and scope
+limitation~\cite{amershi2019guidelines}. Finally, longitudinal studies should
+examine whether HITL systems genuinely reduce human burden or merely shift it
+from routine processing to exception management and governance.
 
 \section{Conclusion}
-This paper rethinks human-in-the-loop design for LLM-based information analysis. Conventional confidence-threshold review is too narrow because LLM errors can be fluent, compositional, weakly calibrated, and context-dependent. We proposed a risk-adaptive architecture that combines claim-level risk estimation, evidence-grounded review, five intervention modes, expected-loss routing, and structured correction memory. The framework treats human participation as a set of differentiated control functions rather than a generic fallback. Future empirical work should test whether this design achieves lower residual risk at equal or lower human effort across realistic information-analysis domains.
+This paper rethinks human-in-the-loop design for LLM-based information analysis.
+Conventional confidence-threshold review is too narrow because LLM errors can be
+fluent, compositional, weakly calibrated, and context-dependent. We proposed a
+risk-adaptive architecture that combines claim-level risk estimation,
+evidence-grounded review, five intervention modes, expected-loss routing, and
+structured correction memory, and we placed it in the lineage of
+levels-of-automation research while changing both the unit (claim) and the
+allocated quantity (intervention type). A matched-budget mechanism study shows a
+Pareto pattern: single-signal policies each optimize one axis, and the composed
+router attains the lowest expected loss while matching the consequence
+specialist on high-impact error. Perturbation studies bound the claim: the
+expected-loss advantage is robust to noisy signals and to interventions less
+corrective than assumed, whereas the high-consequence advantage is not, and the
+error analysis shows that most remaining risk is risk that no review policy can
+reach without better signals. For human-machine systems research the lasting
+contribution is the protocol rather than the particular router: level allocation
+becomes a decision that can be budgeted, measured, and audited, and its limits
+can be stated before a deployment claims them. Future empirical work should test
+whether this design achieves lower residual risk at equal or lower human effort
+across realistic information-analysis domains.
 
-\begin{thebibliography}{00}
-
-\bibitem{klippa2025hitl}
-Klippa, ``Human-in-the-Loop Automation: How to Combine AI with Human Oversight,'' Mar. 2025. [Online]. Available: \url{https://www.klippa.com/en/blog/information/human-in-the-loop/}. Accessed: Jul. 24, 2026.
-
-\bibitem{xu2024survey}
-D. Xu, W. Chen, W. Peng, C. Zhang, T. Xu, X. Zhao, X. Wu, Y. Zheng, Y. Wang, and E. Chen, ``Large language models for generative information extraction: A survey,'' \emph{Frontiers of Computer Science}, vol. 18, no. 6, Art. no. 186357, 2024.
-
-\bibitem{hanafi2022comparative}
-M. Hanafi \emph{et al.}, ``A comparative analysis between human-in-the-loop systems and large language models for information extraction,'' in \emph{Proc. 3rd Workshop Data Science with Human-in-the-Loop}, 2022, pp. 43--50.
-
-\bibitem{schroeder2025aide}
-N. L. Schroeder, C. D. Jaldi, and S. Zhang, ``Large language models with human-in-the-loop validation for systematic review data extraction,'' arXiv:2501.11840, 2025.
-
-\bibitem{khraisha2023systematic}
-Q. Khraisha, S. Put, J. Kappenberg, A. Warraitch, and K. Hadfield, ``Can large language models replace humans in the systematic review process?'' arXiv:2310.17526, 2023.
-
-\bibitem{xia2025active}
-Y. Xia \emph{et al.}, ``A survey of LLM-based active learning,'' arXiv:2502.11767, 2025.
-
-\bibitem{geifman2017selective}
-Y. Geifman and R. El-Yaniv, ``Selective classification for deep neural networks,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, vol. 30, 2017.
-
-\bibitem{mozannar2020consistent}
-H. Mozannar and D. Sontag, ``Consistent estimators for learning to defer to an expert,'' in \emph{Proc. 37th Int. Conf. Machine Learning (ICML)}, 2020, pp. 7076--7087.
-
-\bibitem{elkan2001foundations}
-C. Elkan, ``The foundations of cost-sensitive learning,'' in \emph{Proc. 17th Int. Joint Conf. Artificial Intelligence (IJCAI)}, 2001, pp. 973--978.
-
-\bibitem{ji2023survey}
-Z. Ji, N. Lee, R. Frieske, T. Yu, D. Su, Y. Xu, E. Ishii, Y. J. Bang, A. Madotto, and P. Fung, ``Survey of hallucination in natural language generation,'' \emph{ACM Computing Surveys}, vol. 55, no. 12, pp. 1--38, 2023.
-
-\end{thebibliography}
+\bibliographystyle{IEEEtran}
+\bibliography{references}
 
 \end{document}

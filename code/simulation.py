@@ -67,8 +67,19 @@ def generate_claims(count: int, seed: int, shifted: bool = False) -> list[Claim]
 
 
 def evaluate(
-    claims: list[Claim], routes: dict[int, object], seed: int
+    claims: list[Claim],
+    routes: dict[int, object],
+    seed: int,
+    reduction_scale: float = 1.0,
 ) -> dict[str, float]:
+    """Score routes on the ground-truth claims.
+
+    ``reduction_scale`` multiplies every action's stipulated correction rate at
+    evaluation time only. The router always plans with the nominal rates, so a
+    scale below one realizes the case in which the human intervention is less
+    corrective than the deployment assumed (misspecified correction rates).
+    """
+
     rng = random.Random(seed)
     by_id = {claim.claim_id: claim for claim in claims}
     residual_errors = 0
@@ -82,7 +93,8 @@ def evaluate(
         action_counts[action.name] += 1
         reviewed += action.name != "auto"
         human_cost += action.human_cost
-        remaining_error = claim.error and rng.random() > action.error_reduction
+        effective_reduction = min(1.0, max(0.0, reduction_scale * action.error_reduction))
+        remaining_error = claim.error and rng.random() > effective_reduction
         if remaining_error:
             residual_errors += 1
             consequence = 0.25 + 0.75 * claim.impact + 0.25 * claim.policy_sensitive
@@ -99,6 +111,33 @@ def evaluate(
         {f"action_{key}": value / len(claims) for key, value in action_counts.items()}
     )
     return result
+
+
+def calibration_error(predicted: list[float], outcomes: list[bool], bins: int = 10) -> float:
+    """Expected calibration error of predicted error probabilities.
+
+    Claims are grouped into ``bins`` equal-width probability bins; the metric is
+    the sample-weighted mean gap between the predicted probability and the
+    observed error frequency, which is the standard ECE definition.
+    """
+
+    if len(predicted) != len(outcomes):
+        raise ValueError("predicted and outcomes must have equal length")
+    if not predicted:
+        return 0.0
+    total = len(predicted)
+    buckets: list[list[tuple[float, bool]]] = [[] for _ in range(bins)]
+    for probability, outcome in zip(predicted, outcomes):
+        index = min(bins - 1, max(0, int(probability * bins)))
+        buckets[index].append((probability, outcome))
+    error = 0.0
+    for bucket in buckets:
+        if not bucket:
+            continue
+        confidence = sum(item[0] for item in bucket) / len(bucket)
+        accuracy = sum(1.0 for item in bucket if item[1]) / len(bucket)
+        error += (len(bucket) / total) * abs(confidence - accuracy)
+    return error
 
 
 def aggregate(trials: list[dict[str, dict]]) -> dict[str, dict]:
